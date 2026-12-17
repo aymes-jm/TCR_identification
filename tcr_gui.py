@@ -542,10 +542,13 @@ class TcrGui:
             )
             self.ax_video.set_xlim(0.0, f_plot_max / 1e3)
             pll_info = video.get("pll", {})
+            f_net = pll_info.get("f_network_hz", pll_info.get("f_init_hz", 0.0))
+            f_fft = pll_info.get("f_fft_hz", pll_info.get("f_init_hz", 0.0))
+            phase0 = pll_info.get("phase_init_deg", 0.0)
             self.ax_video.set_title(
                 "Spectre vidéo (après PLL et démodulation PM) — "
-                f"PLL : {pll_info.get('f_init_hz', 0.0) / 1e3:+.2f} kHz → "
-                f"{pll_info.get('f_final_hz', 0.0) / 1e3:+.2f} kHz "
+                f"réseau {f_net / 1e3:+.2f} kHz → FFT {f_fft / 1e3:+.2f} kHz, "
+                f"φ0={phase0:+.2f}° → {pll_info.get('f_final_hz', 0.0) / 1e3:+.2f} kHz "
                 f"(boucle {pll_info.get('loop_hz', 0.0):.0f} Hz)",
                 fontsize=9,
             )
@@ -823,8 +826,14 @@ class TcrGui:
         if self.last_video is not None:
             pll = self.last_video.get("pll", {})
             payload["pll"] = {
+                "f_network_hz": pll.get("f_network_hz"),
+                "f_fft_hz": pll.get("f_fft_hz"),
                 "f_init_hz": pll.get("f_init_hz"),
                 "f_final_hz": pll.get("f_final_hz"),
+                "phase_init_rad": pll.get("phase_init_rad"),
+                "phase_init_deg": pll.get("phase_init_deg"),
+                "phase_segment_samples": pll.get("phase_segment_samples"),
+                "carrier_amplitude": pll.get("carrier_amplitude"),
                 "loop_hz": pll.get("loop_hz"),
                 "damping": pll.get("damping"),
                 "skipped_samples": self.last_video.get("skipped_samples"),

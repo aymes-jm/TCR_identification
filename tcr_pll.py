@@ -3,11 +3,13 @@
 """Recuperation de porteuse par PLL et démodulation PM (spectre vidéo).
 
 Chaine appliquée lorsqu'une porteuse est détectée :
-1. transposition en bande de base par une PLL du 2e ordre initialisée avec la
-   fréquence estimée par le réseau ;
-2. démodulation PM par extraction de la phase instantanée du signal en bande
+1. estimation du reliquat central de porteuse par FFT : fréquence fine et phase
+   initiale à t=0 (mesurée sur les premiers échantillons) ;
+2. transposition en bande de base par une PLL du 2e ordre initialisée avec cette
+   fréquence et cette phase, ce qui supprime le transitoire d'accrochage ;
+3. démodulation PM par extraction de la phase instantanée du signal en bande
    de base ;
-3. calcul du spectre vidéo (densité spectrale du signal démodulé).
+4. calcul du spectre vidéo (densité spectrale du signal démodulé).
 """
 
 from __future__ import annotations
@@ -20,23 +22,109 @@ import numpy as np
 from tcr_sim import sig_windows
 
 
+def estimate_residual_carrier(
+    iq: np.ndarray,
+    fs: float,
+    f_est_hz: float,
+    search_hz: float = 5_000.0,
+    phase_segment_samples: int = 8_192,
+    max_fft_samples: int = 1 << 20,
+) -> dict[str, float]:
+    """Mesure fréquence fine et phase initiale du reliquat de porteuse par FFT.
+
+    La fréquence est raffinée par interpolation parabolique du pic de la FFT
+    (fenêtre de Hann) autour de l'estimation du réseau. La phase est ensuite
+    mesurée par un coefficient DFT exact à cette fréquence raffinée, sur les
+    premiers échantillons du signal : c'est la phase du signal à t=0, celle
+    qu'il faut donner au NCO pour démarrer en phase avec la porteuse.
+
+    Retourne un dictionnaire avec ``f_refined_hz``, ``phase_rad`` (dans
+    [-pi, pi]), ``amplitude``, ``phase_segment_samples`` et ``f_network_hz``.
+    """
+    x = np.asarray(iq, dtype=np.complex128)
+    n = len(x)
+    fs = float(fs)
+    f_est_hz = float(f_est_hz)
+    out: dict[str, float] = {
+        "f_network_hz": f_est_hz,
+        "f_refined_hz": f_est_hz,
+        "phase_rad": 0.0,
+        "amplitude": 0.0,
+        "phase_segment_samples": 0.0,
+    }
+    if n < 16 or fs <= 0:
+        return out
+
+    # --- Fréquence fine : FFT du début du signal (longueur bornée) ----------
+    m = int(min(n, max_fft_samples))
+    seg = x[:m]
+    win = sig_windows.hann(m, sym=False)
+    nfft = 1 << int(math.ceil(math.log2(m)))
+    spec = np.fft.fft(seg * win, n=nfft)
+    freqs = np.fft.fftfreq(nfft, d=1.0 / fs)
+    df = float(freqs[1] - freqs[0])
+    mask = np.abs(freqs - f_est_hz) <= max(float(search_hz), 2.0 * df)
+    idx = np.where(mask)[0]
+    if idx.size == 0:
+        idx = np.asarray([int(np.argmin(np.abs(freqs - f_est_hz)))])
+    k = int(idx[int(np.argmax(np.abs(spec[idx])))])
+
+    # Interpolation parabolique du logarithme du module (sub-bin).
+    km = (k - 1) % nfft
+    kp = (k + 1) % nfft
+    y0 = math.log(float(np.abs(spec[km])) + 1e-30)
+    y1 = math.log(float(np.abs(spec[k])) + 1e-30)
+    y2 = math.log(float(np.abs(spec[kp])) + 1e-30)
+    den = y0 - 2.0 * y1 + y2
+    delta = 0.5 * (y0 - y2) / den if abs(den) > 1e-12 else 0.0
+    # Interpolation parabolique standard : le sommet reste dans le bin voisin.
+    delta = max(-0.5, min(0.5, float(delta)))
+    f_refined = float(freqs[k] + delta * df)
+    if (
+        not np.isfinite(f_refined)
+        or abs(f_refined - f_est_hz) > max(search_hz, 2.0 * df) + df
+    ):
+        f_refined = f_est_hz
+
+    # --- Phase initiale à t=0 : coefficient DFT exact à f_refined -----------
+    p = int(max(16, min(n, phase_segment_samples)))
+    xs = x[:p]
+    t = np.arange(p, dtype=np.float64) / fs
+    w = sig_windows.hann(p, sym=False)
+    coeff = np.sum(w * xs * np.exp(-2j * math.pi * f_refined * t))
+    phase = float(np.angle(coeff))
+    amp = float(np.abs(coeff) / max(float(np.sum(w)), 1e-12))
+
+    out.update(
+        {
+            "f_refined_hz": f_refined,
+            "phase_rad": phase,
+            "amplitude": amp,
+            "phase_segment_samples": float(p),
+        }
+    )
+    return out
+
+
 def pll_downconvert(
     iq: np.ndarray,
     fs: float,
     f_init_hz: float,
     loop_hz: float = 300.0,
     damping: float = 0.707,
+    phi_init_rad: float = 0.0,
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Transpose le signal IQ en bande de base avec une PLL du 2e ordre.
 
     La porteuse est suivie par un NCO dont la fréquence est initialisée à
-    ``f_init_hz`` (estimation du réseau). La bande passante de boucle est
+    ``f_init_hz`` (estimation fine par FFT) et la phase à ``phi_init_rad``
+    (phase du reliquat de porteuse à t=0). La bande passante de boucle est
     choisie très inférieure aux fréquences de modulation (TM ~65 kHz, ton
     majeur ~100 kHz, ton mineur ~20 kHz) afin que la PLL suive uniquement la
     porteuse et non la modulation PM.
 
     Retourne ``(bande_base, info)`` où ``bande_base`` est complexe et
-    ``info`` contient la fréquence initiale/finale de la PLL.
+    ``info`` contient les fréquences initiale/finale et la phase initiale.
     """
     iq = np.asarray(iq, dtype=np.complex128)
     n = len(iq)
@@ -50,9 +138,9 @@ def pll_downconvert(
     kp = 2.0 * float(damping) * wn
     ki = wn * wn
     omega = 2.0 * math.pi * float(f_init_hz) / fs
-    theta = 0.0
     two_pi = 2.0 * math.pi
     pi = math.pi
+    theta = (float(phi_init_rad) + pi) % two_pi - pi
 
     # Boucle PLL échantillon par échantillon (NCO + détecteur de phase + filtre).
     zi = iq.real.tolist()
@@ -89,6 +177,7 @@ def pll_downconvert(
         "f_final_hz": float(omega * fs / (2.0 * math.pi)),
         "loop_hz": float(loop_hz),
         "damping": float(damping),
+        "phase_init_rad": float(phi_init_rad),
     }
     return baseband.astype(np.complex64), info
 
@@ -166,14 +255,56 @@ def compute_video_spectrum(
     loop_hz: float = 300.0,
     n_fft: int = 8192,
     skip_samples: int | None = None,
+    refine_with_fft: bool = True,
+    phase_segment_samples: int = 8192,
+    search_hz: float = 5000.0,
 ) -> dict[str, Any]:
-    """Chaine complète PLL -> démodulation PM -> spectre vidéo."""
+    """Chaine complète estimation FFT -> PLL -> démodulation PM -> spectre vidéo.
+
+    La PLL est initialisée avec la fréquence fine et la phase du reliquat de
+    porteuse mesurées par FFT. Le transitoire d'accrochage étant supprimé, le
+    nombre d'échantillons ignorés au début est réduit (1024 au plus, au lieu de
+    4096) tout en restant prudent vis-à-vis du filtre de boucle.
+    """
+    if refine_with_fft:
+        estimate = estimate_residual_carrier(
+            iq,
+            fs,
+            f_init_hz,
+            search_hz=search_hz,
+            phase_segment_samples=phase_segment_samples,
+        )
+        f_pll = float(estimate["f_refined_hz"])
+        phi_pll = float(estimate["phase_rad"])
+    else:
+        estimate = {
+            "f_network_hz": float(f_init_hz),
+            "f_refined_hz": float(f_init_hz),
+            "phase_rad": 0.0,
+            "amplitude": 0.0,
+            "phase_segment_samples": 0.0,
+        }
+        f_pll = float(f_init_hz)
+        phi_pll = 0.0
+
     baseband, pll_info = pll_downconvert(
-        iq, fs, f_init_hz, loop_hz=loop_hz
+        iq, fs, f_pll, loop_hz=loop_hz, phi_init_rad=phi_pll
+    )
+    pll_info.update(
+        {
+            "f_network_hz": float(f_init_hz),
+            "f_fft_hz": float(estimate["f_refined_hz"]),
+            "phase_init_deg": float(math.degrees(phi_pll)),
+            "phase_segment_samples": float(estimate["phase_segment_samples"]),
+            "carrier_amplitude": float(estimate["amplitude"]),
+            "fft_refined": bool(refine_with_fft),
+        }
     )
     n = len(baseband)
     if skip_samples is None:
-        skip = min(4096, n // 8)
+        # L'initialisation fréquence+phase supprime le transitoire principal ;
+        # on ne garde qu'une marge courte pour le filtre de boucle.
+        skip = min(1024, n // 16)
     else:
         skip = max(0, min(int(skip_samples), max(0, n - 4)))
     bb = baseband[skip:]
@@ -185,5 +316,6 @@ def compute_video_spectrum(
         "video": video,
         "baseband": bb,
         "pll": pll_info,
+        "carrier_estimate": estimate,
         "skipped_samples": int(skip),
     }

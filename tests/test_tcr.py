@@ -335,6 +335,45 @@ class TestPll(unittest.TestCase):
         self.assertLess(abs(peak - f_tone), 2.0 * fs / n)
         self.assertAlmostEqual(float(np.std(video)), amp / math.sqrt(2.0), delta=0.05)
 
+    def test_estimate_residual_carrier_fft(self) -> None:
+        from tcr_pll import estimate_residual_carrier
+
+        cfg = SimConfig(fixed_n_avg=64)
+        rng = np.random.default_rng(3)
+        params = sample_params(rng, cfg, force_case="tm+major+minor")
+        params["snr_db"] = 20.0
+        fs = 742_000.0
+        n_samples = 64 * cfg.n_fft
+        iq = synthesize(params, cfg, n_samples, rng, fs=fs)
+        f_net = params["carrier_offset_hz"] + 60.0
+        est = estimate_residual_carrier(iq, fs, f_net)
+        self.assertLess(abs(est["f_refined_hz"] - params["carrier_offset_hz"]), 2.0)
+        err = (est["phase_rad"] - params["carrier_phase_rad"] + math.pi) % (
+            2.0 * math.pi
+        ) - math.pi
+        self.assertLess(abs(err), math.radians(2.0))
+        self.assertGreater(est["amplitude"], 0.0)
+
+    def test_pll_phase_initialization_reduces_transient(self) -> None:
+        from tcr_pll import estimate_residual_carrier, pll_downconvert
+
+        cfg = SimConfig(fixed_n_avg=32)
+        rng = np.random.default_rng(12)
+        params = sample_params(rng, cfg, force_case="carrier")
+        params["snr_db"] = 25.0
+        fs = 800_000.0
+        iq = synthesize(params, cfg, 32 * cfg.n_fft, rng, fs=fs)
+        f_net = params["carrier_offset_hz"] + 45.0
+        est = estimate_residual_carrier(iq, fs, f_net)
+        bb_old, _ = pll_downconvert(iq, fs, f_net, phi_init_rad=0.0)
+        bb_new, info = pll_downconvert(
+            iq, fs, est["f_refined_hz"], phi_init_rad=est["phase_rad"]
+        )
+        old_phase = float(np.mean(np.abs(np.angle(bb_old[:512]))))
+        new_phase = float(np.mean(np.abs(np.angle(bb_new[:512]))))
+        self.assertLess(new_phase, 0.2 * old_phase)
+        self.assertAlmostEqual(info["phase_init_rad"], est["phase_rad"], places=9)
+
     def test_pll_downconvert_video_spectrum(self) -> None:
         from tcr_pll import compute_video_spectrum
 
@@ -348,6 +387,10 @@ class TestPll(unittest.TestCase):
         # PLL initialisee avec une estimation volontairement decalee de 80 Hz
         video = compute_video_spectrum(iq, cfg.fs, f_true + 80.0)
         self.assertAlmostEqual(video["pll"]["f_final_hz"], f_true, delta=100.0)
+        self.assertAlmostEqual(video["pll"]["f_fft_hz"], f_true, delta=2.0)
+        self.assertIn("phase_init_rad", video["pll"])
+        self.assertIn("phase_init_deg", video["pll"])
+        self.assertLessEqual(video["skipped_samples"], 1024)
         self.assertGreaterEqual(len(video["freqs_hz"]), 2)
         self.assertEqual(len(video["freqs_hz"]), len(video["psd_db"]))
         freqs = video["freqs_hz"]

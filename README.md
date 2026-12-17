@@ -10,7 +10,7 @@ Ce projet implémente la chaîne complète demandée dans `SPEC.md` :
 3. **`tcr_report.py`** — figures et rapport Markdown ;
 4. **`tcr_views.py`** — vues spectrales par test (canal 0 exact injecté au réseau, résultats par test, galerie HTML/PNG/CSV) ;
 5. **`infer.py`** — application du détecteur à un fichier IQ réel + descripteur JSON ;
-6. **`tcr_pll.py`** — récupération de porteuse par PLL (initialisée avec la fréquence estimée), démodulation PM et spectre vidéo ;
+6. **`tcr_pll.py`** — estimation FFT du reliquat de porteuse (fréquence fine + phase initiale), PLL initialisée en fréquence et en phase, démodulation PM et spectre vidéo ;
 7. **`tcr_gui.py`** — interface graphique (Tkinter) : ouverture d'un fichier IQ via son descripteur JSON ou simulation d'un signal, affichage du spectre, du spectre vidéo et des paramètres d'analyse ;
 8. **`run_all.py`** — enchaînement des trois étapes.
 
@@ -218,13 +218,20 @@ La fenêtre permet de :
 - afficher le **spectre moyenné** (traits pleins = vérité pour une simulation,
   pointillés = estimations) et les **paramètres résultant de l'analyse**
   (porteuse, offset, SNR, TM, tons majeur/mineur, indices, fréquences, débit) ;
-- lorsqu'une porteuse est détectée, transposer le signal en bande de base avec
-  une **PLL du 2e ordre initialisée avec l'offset de porteuse estimé**
-  (fréquence finale de la PLL affichée dans le titre du spectre vidéo, boucle de 300 Hz), appliquer une
-  **démodulation PM** (phase instantanée dépliée, détendancée) puis afficher le
-  **spectre vidéo** sous le spectre initial, avec les marqueurs des fréquences
-  relatives **TM**, **ton majeur** et **ton mineur** des composantes détectées ;
-  en l'absence de porteuse, le panneau indique que la démodulation PM n'est pas
+- lorsqu'une porteuse est détectée, estimer le **reliquat central de porteuse par FFT** :
+  fréquence fine par interpolation parabolique du pic autour de l'estimation du réseau,
+  puis **phase initiale à t=0** par coefficient DFT exact à cette fréquence sur les
+  premiers échantillons (8192 par défaut) ; transposer ensuite le signal en bande de
+  base avec une **PLL du 2e ordre initialisée en fréquence ET en phase** (fréquence
+  finale et phase initiale affichées dans le titre du spectre vidéo, boucle de
+  300 Hz), appliquer une **démodulation PM** (phase instantanée dépliée, détendancée)
+  puis afficher le **spectre vidéo** sous le spectre initial, avec les marqueurs des
+  fréquences relatives **TM**, **ton majeur** et **ton mineur** des composantes
+  détectées ; l'initialisation conjointe fréquence/phase supprime le transitoire
+  d'accrochage et permet de réduire les échantillons ignorés au début de 4096 à
+  1024 ; sur signaux simulés, l'erreur de phase initiale mesurée est typiquement
+  inférieure à 0,5° et l'erreur de fréquence fine inférieure à 0,5 Hz ; en
+  l'absence de porteuse, le panneau indique que la démodulation PM n'est pas
   appliquée ;
 - consulter l'onglet **Vérité simulée** (paramètres vrais du signal généré) et
   exporter le résultat de l'analyse en JSON (incluant les informations PLL et

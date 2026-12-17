@@ -148,6 +148,12 @@ def result_blocks(result: dict[str, Any]) -> list[tuple[str, str]]:
                 f"{r}: {pr:.3f}" for r, pr in probs.items()
             )
             add(txt, "muted")
+        if result.get("tm_encoding") is not None:
+            enc = str(result["tm_encoding"])
+            enc_label = "SP (Manchester)" if enc == "SP" else "NRZ"
+            p_sp = result.get("tm_sp_prob")
+            prob_txt = f"  (p_SP = {float(p_sp):.3f})" if p_sp is not None else ""
+            add(f"  Codage TM            : {enc_label}{prob_txt}")
     else:
         add(f"TÉLÉMÉTRIE (TM) : ABSENTE  (p = {p:.3f})", "ko")
     add("")
@@ -217,6 +223,8 @@ def truth_blocks(
         add(f"  Sous-porteuse rel.   : {_fmt_freq(params['tm_subcarrier_rel_hz'])}")
         add(f"  Sous-porteuse abs.   : {_fmt_freq(params['tm_subcarrier_hz'])}")
         add(f"  Débit symbole        : {params['tm_symbol_rate']} bauds")
+        if params.get("tm_encoding"):
+            add(f"  Codage               : {params['tm_encoding']}")
     else:
         add("TÉLÉMÉTRIE (TM) : ABSENTE", "ko")
     add("")

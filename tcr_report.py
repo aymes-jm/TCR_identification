@@ -300,6 +300,33 @@ def plot_rate_confusion(metrics: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_encoding_confusion(metrics: dict[str, Any], out_path: Path) -> None:
+    enc = metrics.get("encoding", {})
+    cm = np.asarray(enc.get("confusion", []), dtype=float)
+    labels = enc.get("labels", [])
+    if cm.size == 0:
+        return
+    fig, ax = plt.subplots(figsize=(5.6, 4.8))
+    im = ax.imshow(cm, cmap="Blues")
+    vmax = float(cm.max()) if cm.size else 1.0
+    for (i, j), v in np.ndenumerate(cm):
+        ax.text(j, i, f"{int(v)}", ha="center", va="center",
+                color="white" if vmax > 0 and v > vmax * 0.6 else "black")
+    ax.set_xticks(range(len(labels)), [str(x) for x in labels])
+    ax.set_yticks(range(len(labels)), [str(x) for x in labels])
+    ax.set_xlabel("Codage predit")
+    ax.set_ylabel("Codage reel")
+    ax.set_title(
+        f"Codage TM (NRZ / SP)  accuracy={_fmt(enc.get('accuracy'), 3)}  "
+        f"n={enc.get('n', 0)}"
+    )
+    ax.grid(False)
+    fig.colorbar(im, ax=ax)
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
 def plot_error_vs_snr(metrics: dict[str, Any], out_path: Path) -> None:
     per_snr = metrics.get("per_snr", [])
     if not per_snr:
@@ -344,19 +371,23 @@ def write_report(
     lines.append("## 1. Objectif et modele de signal\n")
     lines.append(
         "Le signal simule est un signal PM complexe en bande de base compose de la "
-        "telemesure BPSK sur sous-porteuse (65.536 kHz nominal), du ton majeur "
+        "telemesure TM sur sous-porteuse (65.536 kHz nominal), du ton majeur "
         "(100 kHz) et du ton mineur (20 kHz), avec un offset de porteuse dans "
-        "[-50, +50] kHz. Les frequences des sous-porteuses sont entachees d'une "
-        "erreur uniforme de +/-10 %, les phases sont aleatoires, les indices de "
-        "modulation sont tires dans les plages de la specification et le SNR dans "
-        "[5, 30] dB (rapporte a la bande de numerisation).\n"
+        "[-50, +50] kHz. La telemetrie est encodee aleatoirement en NRZ-L, NRZ-M "
+        "ou SP-L (split-phase / Manchester), avec une probabilite globale de 50 % "
+        "pour la classe SP ; le reseau estime le type de codage binaire NRZ ou SP. "
+        "Les frequences des sous-porteuses sont entachees d'une erreur uniforme de "
+        "+/-10 %, les phases sont aleatoires, les indices de modulation sont tires "
+        "dans les plages de la specification et le SNR dans [5, 30] dB (rapporte a "
+        "la bande de numerisation).\n"
     )
     lines.append(
         "Le detecteur est un CNN 1D a deux branches : une branche locale dilatee a "
         "resolution complete qui produit des cartes de chaleur de frequence "
         "(soft-argmax), et une branche globale qui produit les probabilites de "
-        "presence, les indices de modulation, le debit symbole (classification) et "
-        "le SNR. L'entree est le spectre moyen en dB (2048 points) auquel sont "
+        "presence, les indices de modulation, le debit symbole (classification), "
+        "le type de codage TM (NRZ vs SP / Manchester) et le SNR. L'entree est le "
+        "spectre moyen en dB (2048 points) auquel sont "
         "adjoints un canal de position frequentielle et, pour la branche globale, "
         "des statistiques de niveau (moyenne, ecart-type, quantiles 5 a 90 %).\n"
     )
@@ -580,6 +611,49 @@ def write_report(
         )
         lines.append("![Matrice de confusion du debit](figures/fig_rate_confusion.png)\n")
 
+        lines.append("### Codage TM (NRZ / SP)\n")
+        enc = met.get("encoding", {})
+        lines.append(
+            f"Exactitude : **{_fmt(enc.get('accuracy'), 3)}**, exactitude equilibree : "
+            f"**{_fmt(enc.get('balanced_accuracy'), 3)}**, AUC : "
+            f"**{_fmt(enc.get('roc_auc'), 3)}** sur n={enc.get('n', 0)} signaux avec TM.\n"
+        )
+        cm_enc = enc.get("confusion", [])
+        if len(cm_enc) == 2:
+            lines.append(
+                _table(
+                    ["Codage reel \\ predit", "NRZ", "SP"],
+                    [
+                        ["NRZ", cm_enc[0][0], cm_enc[0][1]],
+                        ["SP", cm_enc[1][0], cm_enc[1][1]],
+                    ],
+                )
+            )
+            lines.append("")
+        code_rows = []
+        for code in ("NRZ-L", "NRZ-M", "SP-L"):
+            item = enc.get("per_code", {}).get(code)
+            if item is not None:
+                code_rows.append(
+                    [
+                        code,
+                        item["n"],
+                        _fmt(item["accuracy"], 3),
+                        _fmt(item["prob_sp_mean"], 3),
+                    ]
+                )
+        if code_rows:
+            lines.append(
+                _table(
+                    ["Codage simule", "n", "Exactitude NRZ/SP", "Prob. SP moyenne"],
+                    code_rows,
+                )
+            )
+            lines.append("")
+        lines.append(
+            "![Matrice de confusion du codage](figures/fig_encoding_confusion.png)\n"
+        )
+
         lines.append("## 6. Metriques conjointes\n")
         joint = met["joint"]
         lines.append(
@@ -588,7 +662,9 @@ def write_report(
                 [
                     ["4 decisions de presence correctes", _fmt(joint["all_presence_correct"], 3)],
                     ["Debit TM correct (si TM presente)", _fmt(joint.get("rate_correct"), 3)],
+                    ["Codage TM correct (si TM presente)", _fmt(joint.get("encoding_correct"), 3)],
                     ["Presence + debit TM corrects", _fmt(joint["all_presence_and_rate_correct"], 3)],
+                    ["Presence + debit + codage corrects", _fmt(joint.get("all_presence_rate_encoding_correct"), 3)],
                     ["Frequences a moins de 1 kHz", _fmt(joint.get("frequency_under_1khz"), 3)],
                     ["Indices a moins de 0.1 rad", _fmt(joint.get("index_under_0p1rad"), 3)],
                     ["SNR a moins de 1 dB", _fmt(joint.get("snr_under_1db"), 3)],
@@ -615,11 +691,12 @@ def write_report(
                     _fmt(item["index_mae_rad"].get("tm", math.nan), 3),
                     _fmt(item["snr_mae_db"], 2),
                     _fmt(item["rate_accuracy"], 3),
+                    _fmt(item.get("encoding_accuracy"), 3),
                 ]
             )
         lines.append(
             _table(
-                ["Cas", "n", "Presence", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE indice TM (rad)", "MAE SNR (dB)", "Debit"],
+                ["Cas", "n", "Presence", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE indice TM (rad)", "MAE SNR (dB)", "Debit", "Codage"],
                 rows,
             )
         )
@@ -638,11 +715,12 @@ def write_report(
                     _fmt(item["index_mae_rad"].get("tm", math.nan), 3),
                     _fmt(item["snr_mae_db"], 2),
                     _fmt(item["presence_correct"], 3),
+                    _fmt(item.get("encoding_accuracy"), 3),
                 ]
             )
         lines.append(
             _table(
-                ["SNR (dB)", "n", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE indice TM (rad)", "MAE SNR (dB)", "Presence"],
+                ["SNR (dB)", "n", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE indice TM (rad)", "MAE SNR (dB)", "Presence", "Codage"],
                 rows,
             )
         )
@@ -657,6 +735,7 @@ def write_report(
         ("fig_snr.png", "SNR : estime vs vrai (test)."),
         ("fig_error_hist.png", "Histogrammes des erreurs de frequence (test)."),
         ("fig_error_vs_snr.png", "Erreurs d'estimation en fonction du SNR (test)."),
+        ("fig_encoding_confusion.png", "Matrice de confusion du codage TM NRZ / SP (test)."),
     ]
     for fname, caption in figs:
         if (out_dir / "figures" / fname).exists():
@@ -711,7 +790,8 @@ def write_report(
             f"- Sur le jeu de test ({n_test} signaux, {4 * n_test} decisions de presence), "
             f"{n_pres_err} decision(s) de presence sont erronees ; le debit TM est correct "
             f"dans {_fmt(rate.get('accuracy'), 3)} des cas avec TM "
-            f"(n={rate.get('n', 0)}).\n"
+            f"(n={rate.get('n', 0)}) et le codage NRZ/SP dans "
+            f"{_fmt(met_test.get('encoding', {}).get('accuracy'), 3)} des cas.\n"
         )
         lines.append(
             f"- Le taux de succes complet sur le test est {_fmt(joint.get('full_success'), 3)} ; "
@@ -727,7 +807,7 @@ def write_report(
         )
     n_total_train = int(dataset_info.get("n_train", 0)) + int(dataset_info.get("n_val", 0))
     lines.append(
-        f"- Avec {n_total_train} signaux simules d'entrainement pour 13 sorties, il s'agit "
+        f"- Avec {n_total_train} signaux simules d'entrainement pour 14 sorties, il s'agit "
         "d'une preuve de concept ; une validation sur acquisitions reelles ou des "
         "simulations plus variees reste necessaire.\n"
     )

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -59,9 +60,14 @@ class TestSimulator(unittest.TestCase):
                 self.assertGreaterEqual(p["tm_mod_index"], 0.5)
                 self.assertLessEqual(p["tm_mod_index"], 1.5)
                 self.assertIn(p["tm_symbol_rate"], cfg.symbol_rates)
+                self.assertIn(p["tm_encoding"], cfg.tm_encodings)
+                self.assertEqual(p["tm_sp"], 1 if p["tm_encoding"] == "SP-L" else 0)
                 self.assertLessEqual(
                     abs(p["tm_subcarrier_rel_hz"] / 65536.0 - 1.0), 0.10 + 1e-9
                 )
+            else:
+                self.assertIsNone(p["tm_encoding"])
+                self.assertEqual(p["tm_sp"], -1)
             if p["major_present"]:
                 self.assertTrue(0.5 <= p["major_mod_index"] <= 1.0)
                 self.assertLessEqual(abs(p["major_freq_rel_hz"] / 100e3 - 1.0), 0.10 + 1e-9)
@@ -86,6 +92,11 @@ class TestSimulator(unittest.TestCase):
         absent_tm = lab["tm_present"] == 0
         self.assertTrue(np.all(np.isnan(lab["tm_mod_index"][absent_tm])))
         self.assertTrue(np.all(lab["tm_symbol_rate"][absent_tm] == -1))
+        self.assertTrue(np.all(lab["tm_sp"][absent_tm] == -1))
+        self.assertTrue(np.all(lab["tm_encoding"][absent_tm] == ""))
+        present_tm = lab["tm_present"] == 1
+        self.assertTrue(np.all(lab["tm_sp"][present_tm] >= 0))
+        self.assertTrue(set(np.asarray(lab["tm_encoding"])[present_tm]) <= {"NRZ-L", "NRZ-M", "SP-L"})
         with tempfile.TemporaryDirectory() as tmp:
             save_dataset(ds, tmp)
             ds2 = load_dataset(tmp)
@@ -117,6 +128,42 @@ class TestSimulator(unittest.TestCase):
         peak = freqs[int(np.argmax(spec))]
         self.assertLess(abs(peak - 12_345.0), cfg.fs / 256)
         self.assertGreater(float(np.max(spec) - np.median(spec)), 20.0)
+
+    def test_tm_encodings_differ(self) -> None:
+        cfg = SimConfig(fixed_n_avg=16)
+        n_samples = 16 * 128
+        fs = 1_000_000.0
+        base: dict[str, Any] = {
+            "case": "tm",
+            "carrier_present": True,
+            "carrier_offset_hz": 0.0,
+            "carrier_phase_rad": 0.0,
+            "tm_present": True,
+            "tm_mod_index": 1.0,
+            "tm_subcarrier_hz": 65_536.0,
+            "tm_subcarrier_rel_hz": 65_536.0,
+            "tm_phase_rad": 0.0,
+            "tm_symbol_rate": 16_384,
+            "major_present": False,
+            "major_mod_index": math.nan,
+            "major_freq_hz": math.nan,
+            "major_freq_rel_hz": math.nan,
+            "major_phase_rad": 0.0,
+            "minor_present": False,
+            "minor_mod_index": math.nan,
+            "minor_freq_hz": math.nan,
+            "minor_freq_rel_hz": math.nan,
+            "minor_phase_rad": 0.0,
+            "minor_submod": None,
+            "snr_db": 300.0,
+        }
+        sigs = {}
+        for code, sp in (("NRZ-L", 0), ("NRZ-M", 0), ("SP-L", 1)):
+            p = dict(base, tm_encoding=code, tm_sp=sp)
+            sigs[code] = synthesize(p, cfg, n_samples, np.random.default_rng(42), fs=fs)
+        self.assertGreater(float(np.max(np.abs(sigs["NRZ-L"] - sigs["NRZ-M"]))), 0.1)
+        self.assertGreater(float(np.max(np.abs(sigs["NRZ-L"] - sigs["SP-L"]))), 0.1)
+        self.assertGreater(float(np.max(np.abs(sigs["NRZ-M"] - sigs["SP-L"]))), 0.1)
 
     def test_variable_fs_support(self) -> None:
         cfg = SimConfig(fixed_n_avg=16, p_noise=0.1, fs_range=FS_RANGE_HZ)
@@ -156,6 +203,8 @@ class TestModel(unittest.TestCase):
         self.assertEqual(tuple(out["rate_logits"].shape), (4, 5))
         dec = model.decode(out, cfg.fs)
         self.assertEqual(tuple(dec["freq_hz"].shape), (4, 4))
+        self.assertEqual(tuple(dec["encoding_prob"].shape), (4,))
+        self.assertEqual(tuple(dec["encoding_class"].shape), (4,))
         self.assertTrue(torch.isfinite(dec["freq_hz"]).all())
         self.assertTrue(((dec["presence_prob"] >= 0) & (dec["presence_prob"] <= 1)).all())
         dec_vec = model.decode(out, torch.full((4,), cfg.fs))
@@ -178,6 +227,13 @@ class TestModel(unittest.TestCase):
         loss, parts = TCRLoss()(out, target, model)
         self.assertTrue(torch.isfinite(loss))
         self.assertEqual(parts["rate"], 0.0)
+        self.assertEqual(parts["encoding"], 0.0)
+        # Masque de codage present mais lot sans TM : perte nulle.
+        target["encoding"] = torch.zeros(2)
+        target["encoding_mask"] = torch.zeros(2)
+        loss2, parts2 = TCRLoss()(out, target, model)
+        self.assertTrue(torch.isfinite(loss2))
+        self.assertEqual(parts2["encoding"], 0.0)
 
     def test_evaluate_predictions(self) -> None:
         cfg = SimConfig(fixed_n_avg=16, p_noise=0.2)
@@ -199,6 +255,9 @@ class TestModel(unittest.TestCase):
         for name in ("carrier", "tm", "major", "minor"):
             self.assertIn("accuracy", met["presence"][name])
         self.assertIn("all_presence_correct", met["joint"])
+        self.assertIn("encoding", met)
+        self.assertEqual(met["encoding"]["labels"], ["NRZ", "SP"])
+        self.assertIn("encoding_correct", met["joint"])
 
 
 class TestInference(unittest.TestCase):
@@ -246,10 +305,14 @@ class TestInference(unittest.TestCase):
             "major_present",
             "minor_present",
             "tm_symbol_rate",
+            "tm_encoding",
+            "tm_sp_prob",
             "frequence_ton_mineur_hz",
         ):
             self.assertIn(key, result)
         self.assertIn(result["tm_symbol_rate"], cfg.symbol_rates)
+        self.assertIn(result["tm_encoding"], ("NRZ", "SP"))
+        self.assertTrue(0.0 <= result["tm_sp_prob"] <= 1.0)
 
     def test_gui_helpers(self) -> None:
         try:
@@ -305,6 +368,8 @@ class TestInference(unittest.TestCase):
             "tm_symbol_rate": 16384,
             "tm_symbol_rate_prob": 0.9,
             "tm_symbol_rate_probs": {"16384": 0.9},
+            "tm_encoding": "SP",
+            "tm_sp_prob": 0.87,
             "major_present": False,
             "major_presence_prob": 0.02,
             "minor_present": False,
@@ -313,6 +378,8 @@ class TestInference(unittest.TestCase):
         txt = tcr_gui.result_text(synthetic)
         self.assertIn("PORTEUSE GLOBALE : PRÉSENTE", txt)
         self.assertIn("TÉLÉMÉTRIE (TM) : PRÉSENTE", txt)
+        self.assertIn("Codage TM", txt)
+        self.assertIn("SP (Manchester)", txt)
         self.assertIn("TON MAJEUR : ABSENT", txt)
         self.assertIn("16 384".replace(" ", ""), txt.replace(" ", ""))
 
@@ -419,6 +486,9 @@ class TestPll(unittest.TestCase):
         rng = np.random.default_rng(11)
         params = sample_params(rng, cfg, force_case="tm+major+minor")
         params["snr_db"] = 25.0
+        # Le test du PLL cible le lobe TM de reference NRZ-L.
+        params["tm_encoding"] = "NRZ-L"
+        params["tm_sp"] = 0
         n_samples = 32 * cfg.n_fft
         iq = synthesize(params, cfg, n_samples, rng)
         f_true = params["carrier_offset_hz"]

@@ -5,7 +5,8 @@
 Entree  : spectre de puissance moyenne (n_fft points) + rampe frequentielle.
 Sorties : 4 probabilites de presence (porteuse, TM, ton majeur, ton mineur),
           4 frequences absolues (kHz, via cartes de chaleur + soft-argmax),
-          3 indices de modulation, le debit symbole TM (classes) et le SNR.
+          3 indices de modulation, le debit symbole TM (classes), le type de
+          codage TM (NRZ ou SP/Manchester) et le SNR.
 
 Le modele est un CNN 1D dilate a resolution complete pour localiser precisement
 les raies, combine a une branche globale (convolutions strides + pooling) pour
@@ -189,6 +190,15 @@ class TCRSpectrumDataset(Dataset):
         rate_cls = np.array([rate_map.get(int(r), -1) for r in rate], dtype=np.int64)
         rate_cls = np.where(tm > 0, rate_cls, -1)
 
+        # Codage TM : 1 = SP-L (Manchester), 0 = NRZ (L ou M), -1 = absent.
+        if "tm_sp" in labels:
+            enc_raw = col("tm_sp").astype(np.int64)
+        else:
+            enc_raw = np.full(len(self.indices), -1, dtype=np.int64)
+        enc_valid = (tm > 0) & ((enc_raw == 0) | (enc_raw == 1))
+        enc_target = (enc_raw == 1).astype(np.float32)
+        enc_mask = enc_valid.astype(np.float32)
+
         self.targets = {
             "presence": torch.from_numpy(presence),
             "freq": torch.from_numpy(freq),
@@ -198,6 +208,8 @@ class TCRSpectrumDataset(Dataset):
             "snr": torch.from_numpy(snr_norm),
             "snr_mask": torch.from_numpy(snr_mask),
             "rate": torch.from_numpy(rate_cls),
+            "encoding": torch.from_numpy(enc_target),
+            "encoding_mask": torch.from_numpy(enc_mask),
             "fs": torch.from_numpy(fs_sel.astype(np.float32)),
         }
         self.case = np.asarray(labels["case"])[self.indices]
@@ -301,6 +313,7 @@ class TCRNet(nn.Module):
         self.index_head = nn.Linear(hidden, N_INDEX)
         self.snr_head = nn.Linear(hidden, 1)
         self.rate_head = nn.Linear(hidden, n_rates)
+        self.encoding_head = nn.Linear(hidden, 1)
 
     def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         h = self.local(x)
@@ -334,6 +347,7 @@ class TCRNet(nn.Module):
             "index_logits": self.index_head(z),
             "snr_logit": self.snr_head(z).squeeze(-1),
             "rate_logits": self.rate_head(z),
+            "encoding_logit": self.encoding_head(z).squeeze(-1),
         }
 
     # Decodage -----------------------------------------------------------------
@@ -367,6 +381,8 @@ class TCRNet(nn.Module):
         snr = SNR_RANGE_DB[0] + (SNR_RANGE_DB[1] - SNR_RANGE_DB[0]) * torch.sigmoid(out["snr_logit"])
         rate_prob = torch.softmax(out["rate_logits"], dim=-1)
         rate = rate_prob.argmax(dim=-1)
+        encoding_prob = torch.sigmoid(out["encoding_logit"])
+        encoding_class = (encoding_prob >= 0.5).to(torch.long)
         return {
             "presence_prob": presence_prob,
             "freq_hz": freq_hz,
@@ -375,6 +391,8 @@ class TCRNet(nn.Module):
             "snr_db": snr,
             "rate_prob": rate_prob,
             "rate_class": rate,
+            "encoding_prob": encoding_prob,
+            "encoding_class": encoding_class,
         }
 
 
@@ -390,6 +408,7 @@ class TCRLoss(nn.Module):
         w_index: float = 1.0,
         w_snr: float = 0.5,
         w_rate: float = 1.0,
+        w_encoding: float = 1.0,
         fs: float = DEFAULT_FS,
     ) -> None:
         super().__init__()
@@ -399,6 +418,7 @@ class TCRLoss(nn.Module):
         self.w_index = w_index
         self.w_snr = w_snr
         self.w_rate = w_rate
+        self.w_encoding = w_encoding
         self.fs = float(fs)
 
     def forward(
@@ -451,6 +471,15 @@ class TCRLoss(nn.Module):
         if not bool((target["rate"] >= 0).any()):
             loss_rate = out["rate_logits"].sum() * 0.0
 
+        if "encoding_mask" in target and "encoding" in target:
+            enc_mask = target["encoding_mask"].to(out["encoding_logit"].dtype)
+            enc_bce = F.binary_cross_entropy_with_logits(
+                out["encoding_logit"], target["encoding"], reduction="none"
+            )
+            loss_encoding = (enc_bce * enc_mask).sum() / enc_mask.sum().clamp_min(1.0)
+        else:
+            loss_encoding = out["encoding_logit"].sum() * 0.0
+
         total = (
             self.w_presence * loss_presence
             + self.w_heatmap * loss_heatmap
@@ -458,6 +487,7 @@ class TCRLoss(nn.Module):
             + self.w_index * loss_index
             + self.w_snr * loss_snr
             + self.w_rate * loss_rate
+            + self.w_encoding * loss_encoding
         )
         parts = {
             "presence": float(loss_presence.detach()),
@@ -466,6 +496,7 @@ class TCRLoss(nn.Module):
             "index": float(loss_index.detach()),
             "snr": float(loss_snr.detach()),
             "rate": float(loss_rate.detach()),
+            "encoding": float(loss_encoding.detach()),
         }
         return total, parts
 
@@ -735,7 +766,9 @@ def load_model(path: str | Path, device: str | torch.device | None = None) -> tu
     device = resolve_device(device)
     checkpoint = torch.load(path, map_location=device, weights_only=False)
     model = TCRNet(**checkpoint["model_kwargs"]).to(device)
-    model.load_state_dict(checkpoint["state_dict"])
+    has_encoding = "encoding_head.weight" in checkpoint["state_dict"]
+    model.load_state_dict(checkpoint["state_dict"], strict=has_encoding)
+    checkpoint["has_encoding"] = bool(has_encoding)
     model.eval()
     return model, checkpoint
 
@@ -756,7 +789,16 @@ def predict_dataset(
         shuffle=False,
         pin_memory=device.type == "cuda",
     )
-    keys = ("presence_prob", "freq_hz", "index", "snr_db", "rate_prob", "rate_class")
+    keys = (
+        "presence_prob",
+        "freq_hz",
+        "index",
+        "snr_db",
+        "rate_prob",
+        "rate_class",
+        "encoding_prob",
+        "encoding_class",
+    )
     chunks: dict[str, list[np.ndarray]] = {k: [] for k in keys}
     for x, target in loader:
         x = x.to(device, non_blocking=True)
@@ -772,6 +814,8 @@ def predict_dataset(
     pred["presence_prob"] = pred["presence_prob"].astype(np.float64)
     pred["index"] = pred["index"].astype(np.float64)
     pred["snr_db"] = pred["snr_db"].astype(np.float64)
+    pred["encoding_prob"] = pred["encoding_prob"].astype(np.float64)
+    pred["encoding_class"] = pred["encoding_class"].astype(np.int64)
     return pred
 
 
@@ -873,6 +917,7 @@ def evaluate_predictions(
         "index": {},
         "snr": {},
         "rate": {},
+        "encoding": {},
         "joint": {},
         "per_case": {},
         "per_snr": {},
@@ -957,14 +1002,100 @@ def evaluate_predictions(
     else:
         out["rate"] = {"n": 0, "accuracy": math.nan, "confusion": [], "labels": []}
 
+    # Codage TM (NRZ vs SP / Manchester) --------------------------------------
+    if "tm_sp" in raw:
+        enc_true_raw = np.asarray(raw["tm_sp"], dtype=np.int64)
+    else:
+        enc_true_raw = np.full(n, -1, dtype=np.int64)
+    mask_enc = (presence_true[:, 1].astype(bool)) & (
+        (enc_true_raw == 0) | (enc_true_raw == 1)
+    )
+    enc_true = (enc_true_raw == 1).astype(np.int64)
+    if "encoding_class" in pred:
+        enc_pred = np.asarray(pred["encoding_class"], dtype=np.int64)
+    else:
+        enc_pred = np.zeros(n, dtype=np.int64)
+    if "encoding_prob" in pred:
+        enc_prob = np.asarray(pred["encoding_prob"], dtype=np.float64)
+    else:
+        enc_prob = np.full(n, 0.5, dtype=np.float64)
+    if mask_enc.any():
+        from sklearn.metrics import confusion_matrix
+
+        y_enc = enc_true[mask_enc]
+        yh_enc = enc_pred[mask_enc]
+        cm_enc = confusion_matrix(y_enc, yh_enc, labels=[0, 1])
+        acc_enc = float(np.mean(y_enc == yh_enc))
+        rec_nrz = float(np.mean(yh_enc[y_enc == 0] == 0)) if np.any(y_enc == 0) else math.nan
+        rec_sp = float(np.mean(yh_enc[y_enc == 1] == 1)) if np.any(y_enc == 1) else math.nan
+        auc_enc = math.nan
+        if len(np.unique(y_enc)) == 2:
+            from sklearn.metrics import roc_auc_score
+
+            auc_enc = float(roc_auc_score(y_enc, enc_prob[mask_enc]))
+        per_code: dict[str, Any] = {}
+        if "tm_encoding" in raw:
+            codes = np.asarray(raw["tm_encoding"]).astype(str)
+            for code in ("NRZ-L", "NRZ-M", "SP-L"):
+                mc = mask_enc & (codes == code)
+                if mc.any():
+                    per_code[code] = {
+                        "n": int(mc.sum()),
+                        "accuracy": float(
+                            np.mean(enc_pred[mc] == enc_true[mc])
+                        ),
+                        "prob_sp_mean": float(np.mean(enc_prob[mc])),
+                    }
+        bal_acc = (
+            float(0.5 * (rec_nrz + rec_sp))
+            if math.isfinite(rec_nrz) and math.isfinite(rec_sp)
+            else math.nan
+        )
+        out["encoding"] = {
+            "n": int(mask_enc.sum()),
+            "accuracy": acc_enc,
+            "balanced_accuracy": bal_acc,
+            "roc_auc": auc_enc,
+            "confusion": cm_enc.tolist(),
+            "labels": ["NRZ", "SP"],
+            "per_class": {
+                "NRZ": {
+                    "n": int(np.sum(y_enc == 0)),
+                    "recall": rec_nrz,
+                },
+                "SP": {
+                    "n": int(np.sum(y_enc == 1)),
+                    "recall": rec_sp,
+                },
+            },
+            "per_code": per_code,
+        }
+    else:
+        out["encoding"] = {
+            "n": 0,
+            "accuracy": math.nan,
+            "balanced_accuracy": math.nan,
+            "roc_auc": math.nan,
+            "confusion": [],
+            "labels": ["NRZ", "SP"],
+            "per_class": {},
+            "per_code": {},
+        }
+
     # Metriques conjointes -----------------------------------------------------
     all_presence_ok = np.all(presence_hat == presence_true, axis=1)
     rate_ok = np.ones(n, dtype=bool)
     has_tm = presence_true[:, 1].astype(bool)
     rate_ok[has_tm] = pred_cls[has_tm] == true_cls[has_tm]
+    encoding_ok = np.ones(n, dtype=bool)
+    encoding_ok[mask_enc] = enc_pred[mask_enc] == enc_true[mask_enc]
     out["joint"]["all_presence_correct"] = float(np.mean(all_presence_ok))
     out["joint"]["all_presence_and_rate_correct"] = float(
         np.mean(all_presence_ok & rate_ok)
+    )
+    out["joint"]["encoding_correct"] = float(np.mean(encoding_ok))
+    out["joint"]["all_presence_rate_encoding_correct"] = float(
+        np.mean(all_presence_ok & rate_ok & encoding_ok)
     )
 
     freq_ok = np.ones(n, dtype=bool)
@@ -984,7 +1115,7 @@ def evaluate_predictions(
     ok |= ~np.isfinite(true_snr)
     snr_ok &= ok
     out["joint"]["full_success"] = float(
-        np.mean(all_presence_ok & rate_ok & freq_ok & index_ok & snr_ok)
+        np.mean(all_presence_ok & rate_ok & encoding_ok & freq_ok & index_ok & snr_ok)
     )
     out["joint"]["rate_correct"] = float(np.mean(rate_ok))
     out["joint"]["frequency_under_1khz"] = float(np.mean(freq_ok))
@@ -1019,6 +1150,10 @@ def evaluate_predictions(
         item["rate_accuracy"] = (
             float(np.mean(pred_cls[m] == true_cls[m])) if m.any() else math.nan
         )
+        m = sel & mask_enc
+        item["encoding_accuracy"] = (
+            float(np.mean(enc_pred[m] == enc_true[m])) if m.any() else math.nan
+        )
         out["per_case"][case] = item
 
     # Detail par tranche de SNR (pour les figures) -----------------------------
@@ -1047,6 +1182,10 @@ def evaluate_predictions(
         item["presence_correct"] = (
             float(np.mean(all_presence_ok[sel])) if sel.any() else math.nan
         )
+        m = sel & mask_enc
+        item["encoding_accuracy"] = (
+            float(np.mean(enc_pred[m] == enc_true[m])) if m.any() else math.nan
+        )
         per_snr.append(item)
     out["per_snr"] = per_snr
     return out
@@ -1071,7 +1210,16 @@ def save_predictions_csv(
         header += [f"true_rel_{name}_hz", f"pred_rel_{name}_hz", f"err_rel_{name}_hz"]
     for name in INDEX_NAMES:
         header += [f"true_idx_{name}", f"pred_idx_{name}", f"err_idx_{name}"]
-    header += ["true_snr_db", "pred_snr_db", "err_snr_db", "true_rate", "pred_rate"]
+    header += [
+        "true_snr_db",
+        "pred_snr_db",
+        "err_snr_db",
+        "true_rate",
+        "pred_rate",
+        "true_encoding",
+        "pred_encoding",
+        "tm_sp_prob",
+    ]
 
     rate_map = {i: int(r) for i, r in enumerate(symbol_rates)}
     with path.open("w", newline="", encoding="utf-8") as fh:
@@ -1115,6 +1263,18 @@ def save_predictions_csv(
             true_rate = int(raw["tm_symbol_rate"][i])
             pred_rate = int(symbol_rates[int(pred["rate_class"][i])])
             row += [true_rate if true_rate > 0 else "", pred_rate]
+            true_enc = (
+                str(raw["tm_encoding"][i]) if "tm_encoding" in raw else ""
+            )
+            if true_enc == "none":
+                true_enc = ""
+            pred_enc = (
+                "SP"
+                if int(pred["encoding_class"][i]) == 1
+                else "NRZ"
+            )
+            prob_sp = float(pred["encoding_prob"][i])
+            row += [true_enc, pred_enc, prob_sp]
             writer.writerow(row)
 
 
@@ -1134,6 +1294,7 @@ def run_evaluation(
     from tcr_report import (
         plot_error_hist,
         plot_error_vs_snr,
+        plot_encoding_confusion,
         plot_frequency_scatter,
         plot_index_scatter,
         plot_presence_confusion,
@@ -1260,6 +1421,7 @@ def run_evaluation(
         plot_error_hist(preds["test"], test_ds.raw_labels, fig_dir / "fig_error_hist.png")
         plot_rate_confusion(metrics["test"], fig_dir / "fig_rate_confusion.png")
         plot_error_vs_snr(metrics["test"], fig_dir / "fig_error_vs_snr.png")
+        plot_encoding_confusion(metrics["test"], fig_dir / "fig_encoding_confusion.png")
         views_info = write_test_views(
             test_ds, preds["test"], out, threshold=threshold
         )
@@ -1387,12 +1549,13 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(f"Metriques : {result['metrics_path']}")
     print(
         "Test : presence conjointe {:.3f}, freq MAE TM {:.0f} Hz, majeur {:.0f} Hz, "
-        "mineur {:.0f} Hz, SNR MAE {:.2f} dB".format(
+        "mineur {:.0f} Hz, SNR MAE {:.2f} dB, codage NRZ/SP acc {:.3f}".format(
             met["joint"]["all_presence_correct"],
             met["frequency"]["tm"]["abs"]["mae"],
             met["frequency"]["major"]["abs"]["mae"],
             met["frequency"]["minor"]["abs"]["mae"],
             met["snr"]["mae"],
+            met["encoding"]["accuracy"],
         )
     )
     return 0

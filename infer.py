@@ -131,6 +131,9 @@ def infer_iq(
     snr_db = float(dec["snr_db"][0].detach().cpu().numpy())
     rate_class = int(dec["rate_class"][0].detach().cpu().numpy())
     rate_prob = dec["rate_prob"][0].detach().cpu().numpy()
+    has_encoding = bool(checkpoint.get("has_encoding", True))
+    encoding_prob = float(dec["encoding_prob"][0].detach().cpu().numpy())
+    encoding_class = int(dec["encoding_class"][0].detach().cpu().numpy())
 
     carrier_present = bool(p_pres[0] >= threshold)
     result: dict[str, Any] = {
@@ -164,6 +167,16 @@ def infer_iq(
     result["tm_symbol_rate_probs"] = {
         str(int(r)): float(p) for r, p in zip(symbol_rates, rate_prob)
     }
+    result["tm_encoding"] = (
+        ("SP" if encoding_class == 1 else "NRZ") if has_encoding else None
+    )
+    result["tm_encoding_prob"] = encoding_prob if has_encoding else None
+    result["tm_sp_prob"] = encoding_prob if has_encoding else None
+    result["tm_encoding_probs"] = (
+        {"NRZ": 1.0 - encoding_prob, "SP": encoding_prob}
+        if has_encoding
+        else None
+    )
 
     # Champs "presence" attendus par la specification (noms explicites).
     result["presence_porteuse"] = result["carrier_present"]
@@ -172,6 +185,8 @@ def infer_iq(
     result["indice_modulation_tm"] = result["tm_mod_index"]
     result["frequence_sous_porteuse_tm_hz"] = result["tm_subcarrier_hz"]
     result["debit_symbole_tm"] = result["tm_symbol_rate"]
+    if result["tm_encoding"] is not None:
+        result["codage_tm"] = result["tm_encoding"]
     result["presence_ton_majeur"] = result["major_present"]
     result["indice_modulation_ton_majeur"] = result["major_mod_index"]
     result["frequence_ton_majeur_hz"] = result["major_freq_hz"]
@@ -211,6 +226,12 @@ def print_result(result: dict[str, Any]) -> None:
             f"    debit symbole           : {result['tm_symbol_rate']} bauds "
             f"(p={result['tm_symbol_rate_prob']:.3f})"
         )
+        if result.get("tm_encoding") is not None:
+            enc_label = "SP (Manchester)" if result["tm_encoding"] == "SP" else "NRZ"
+            print(
+                f"    codage TM               : {enc_label} "
+                f"(p_SP={result['tm_sp_prob']:.3f})"
+            )
     print()
 
     # Ton majeur

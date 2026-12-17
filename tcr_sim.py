@@ -10,7 +10,9 @@ Le signal genere est un signal PM (phase modulation) complexe en bande de base :
                     + m_min          * cos(2*pi*f_min*t + phi_min + beta*sq(t))])
 
 avec :
-  - d(t) la telemetrie BPSK NRZ (+/-1) au rythme Rs,
+  - d(t) la telemetrie a +/-1 au rythme Rs, codee en NRZ-L (niveau), NRZ-M
+    (marque : transition sur bit 1) ou SP-L (split-phase / Manchester : une
+    transition au milieu de chaque bit),
   - f_tm la sous-porteuse TM (65.536 kHz nominal),
   - f_maj le ton majeur (100 kHz nominal),
   - f_min le ton mineur (20 kHz nominal),
@@ -55,6 +57,11 @@ MAJOR_INDEX_RANGE = (0.5, 1.0)
 MINOR_INDEX_RANGE = (0.2, 0.6)
 SNR_RANGE_DB = (5.0, 30.0)
 
+# Codages possibles de la telemetrie. NRZ-L et NRZ-M forment la classe NRZ
+# (le reseau detecte NRZ vs SP) ; SP-L est le split-phase / Manchester.
+TM_ENCODINGS = ("NRZ-L", "NRZ-M", "SP-L")
+TM_ENCODING_PROBS = (0.25, 0.25, 0.50)
+
 DEFAULT_FS = 1_000_000.0
 FS_RANGE_HZ = (500_000.0, 1_000_000.0)
 DEFAULT_N_FFT = 2048
@@ -92,6 +99,8 @@ LABEL_KEYS: tuple[tuple[str, Any], ...] = (
     ("tm_subcarrier_hz", np.float32),        # frequence absolue en bande de base
     ("tm_subcarrier_rel_hz", np.float32),    # frequence relative a la porteuse
     ("tm_symbol_rate", np.int32),
+    ("tm_encoding", np.str_),                # NRZ-L, NRZ-M, SP-L (vide si TM absente)
+    ("tm_sp", np.int8),                      # 1 = SP-L (Manchester), 0 = NRZ, -1 = absent
     ("major_present", np.int8),
     ("major_mod_index", np.float32),
     ("major_freq_hz", np.float32),           # frequence absolue
@@ -125,6 +134,8 @@ class SimConfig:
     p_noise: float = 0.10
     symbol_rates: tuple[int, ...] = (32768, 16384, 8192, 4096, 2048)
     symbol_rate_probs: tuple[float, ...] = (0.28, 0.28, 0.22, 0.16, 0.06)
+    tm_encodings: tuple[str, ...] = TM_ENCODINGS
+    tm_encoding_probs: tuple[float, ...] = TM_ENCODING_PROBS
     tm_subcarrier_hz: float = TM_SUBCARRIER_HZ
     major_tone_hz: float = MAJOR_TONE_HZ
     minor_tone_hz: float = MINOR_TONE_HZ
@@ -192,6 +203,17 @@ def sample_params(
     symbol_rate = int(rng.choice(np.asarray(cfg.symbol_rates), p=np.asarray(cfg.symbol_rate_probs)))
     snr_db = float(rng.uniform(*cfg.snr_range_db))
 
+    # Codage de la TM (NRZ-L / NRZ-M / SP-L), tire uniquement si la TM existe.
+    if tm_p:
+        encodings = np.asarray(cfg.tm_encodings)
+        enc_probs = np.asarray(cfg.tm_encoding_probs, dtype=float)
+        enc_probs = enc_probs / enc_probs.sum()
+        tm_encoding: str | None = str(rng.choice(encodings, p=enc_probs))
+        tm_sp = 1 if tm_encoding == "SP-L" else 0
+    else:
+        tm_encoding = None
+        tm_sp = -1
+
     # Modulation basse frequence optionnelle du ton mineur (sous-harmoniques).
     submod = None
     if min_p and rng.random() < cfg.minor_submod_prob:
@@ -212,6 +234,8 @@ def sample_params(
         "tm_subcarrier_hz": f_off + f_tm,
         "tm_phase_rad": float(rng.uniform(0.0, 2.0 * math.pi)),
         "tm_symbol_rate": symbol_rate,
+        "tm_encoding": tm_encoding,
+        "tm_sp": tm_sp,
         "major_present": maj_p,
         "major_mod_index": m_maj,
         "major_freq_rel_hz": f_maj,
@@ -250,7 +274,23 @@ def synthesize(
             bits = rng.integers(0, 2, size=n_bits).astype(np.float64) * 2.0 - 1.0
             sym_idx = np.floor(t * rs).astype(np.int64)
             np.clip(sym_idx, 0, n_bits - 1, out=sym_idx)
-            data = bits[sym_idx]
+            encoding = params.get("tm_encoding") or "NRZ-L"
+            if encoding == "NRZ-L":
+                data = bits[sym_idx]
+            elif encoding == "NRZ-M":
+                # NRZ-M : un bit 1 provoque une transition de niveau, un bit 0
+                # conserve le niveau precedent (niveau initial aleatoire).
+                marks = (bits > 0).astype(np.int64)
+                state0 = 1.0 if int(rng.integers(0, 2)) == 1 else -1.0
+                levels = state0 * np.where((np.cumsum(marks) % 2) == 0, 1.0, -1.0)
+                data = levels[sym_idx]
+            elif encoding == "SP-L":
+                # SP-L (split-phase / Manchester) : transition au milieu de
+                # chaque bit (premiere demi-periode = bit, seconde = -bit).
+                half = np.where(((t * rs) % 1.0) < 0.5, 1.0, -1.0)
+                data = bits[sym_idx] * half
+            else:
+                raise ValueError(f"Codage TM inconnu : {encoding}")
             phase += (
                 params["tm_mod_index"]
                 * data
@@ -375,6 +415,8 @@ def make_sample(
             labels["tm_subcarrier_hz"] = float(params["tm_subcarrier_hz"]) if present else math.nan
             labels["tm_subcarrier_rel_hz"] = float(params["tm_subcarrier_rel_hz"]) if present else math.nan
             labels["tm_symbol_rate"] = int(params["tm_symbol_rate"]) if present else -1
+            labels["tm_encoding"] = str(params["tm_encoding"] or "")
+            labels["tm_sp"] = int(params["tm_sp"]) if present else -1
         else:
             labels[f"{comp}_mod_index"] = float(params[f"{comp}_mod_index"]) if present else math.nan
             labels[f"{comp}_freq_hz"] = float(params[f"{comp}_freq_hz"]) if present else math.nan
@@ -489,6 +531,8 @@ def generate_dataset(
     for key, dtype in LABEL_KEYS:
         if key == "case":
             label_arrays[key] = np.empty(n_samples, dtype="<U16")
+        elif key == "tm_encoding":
+            label_arrays[key] = np.empty(n_samples, dtype="<U8")
         else:
             label_arrays[key] = np.empty(n_samples, dtype=dtype)
 

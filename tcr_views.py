@@ -8,7 +8,7 @@ Pour chaque signal du jeu de test, produit une figure PNG et une entree HTML :
   - canal 1 : rampe frequentielle lineaire [-1, 1) (rappel dans le titre) ;
   - marqueurs des frequences vraies (traits pleins) et estimees (pointilles) ;
   - encadre des resultats obtenus sur cette vue : presences, frequences,
-    indices de modulation, SNR et debit symbole.
+    indices de modulation, SNR, debit symbole et codage TM (NRZ / SP).
 """
 
 from __future__ import annotations
@@ -162,8 +162,23 @@ def _build_result_text(
         lines.append(
             f"Debit TM         : vrai {true_rate} bauds | est. {pred_rate} bauds [{etat}]"
         )
+        true_code = str(raw["tm_encoding"][i]) if "tm_encoding" in raw else ""
+        if true_code == "none":
+            true_code = ""
+        true_cls = "SP" if true_code == "SP-L" else ("NRZ" if true_code else "")
+        if "encoding_class" in pred:
+            pred_cls = "SP" if int(pred["encoding_class"][i]) == 1 else "NRZ"
+            prob_sp = float(pred["encoding_prob"][i])
+            etat_enc = "OK" if true_cls == pred_cls else "ERREUR"
+            lines.append(
+                f"Codage TM        : vrai {true_code or '-'} ({true_cls or '-'}) | "
+                f"est. {pred_cls} (p_SP={prob_sp:.3f}) [{etat_enc}]"
+            )
+        else:
+            lines.append(f"Codage TM        : vrai {true_code or '-'} | est. non disponible")
     else:
         lines.append("Debit TM         : sans objet (TM absente)")
+        lines.append("Codage TM        : sans objet (TM absente)")
 
     return "\n".join(lines), lines
 
@@ -275,6 +290,19 @@ def _render_one(
         if int(raw["tm_symbol_rate"][i]) > 0
         else "",
         "rate_pred_baud": int(symbol_rates[int(pred["rate_class"][i])]),
+        "encoding_true": (
+            str(raw["tm_encoding"][i])
+            if "tm_encoding" in raw and str(raw["tm_encoding"][i]) != "none"
+            else ""
+        ),
+        "encoding_pred": (
+            "SP" if int(pred["encoding_class"][i]) == 1 else "NRZ"
+        )
+        if "encoding_class" in pred
+        else "",
+        "encoding_sp_prob": (
+            float(pred["encoding_prob"][i]) if "encoding_prob" in pred else ""
+        ),
     }
     for j, name in enumerate(COMPONENTS):
         rec[f"present_true_{name}"] = int(bool(raw[f"{name}_present"][i]))
@@ -389,6 +417,37 @@ def _html_table(rec: dict[str, Any]) -> str:
         + ("<span class='ok'>OK</span>" if rate_ok else "<span class='ko'>ERREUR</span>")
         + "</td></tr></tbody></table>"
     )
+    true_enc = str(rec.get("encoding_true", "") or "")
+    pred_enc = str(rec.get("encoding_pred", "") or "")
+    enc_src = rec.get("encoding_sp_prob", "")
+    if true_enc:
+        true_cls = "SP" if true_enc == "SP-L" else "NRZ"
+        if pred_enc:
+            enc_ok = true_cls == pred_enc
+            enc_state = (
+                "<span class='ok'>OK</span>"
+                if enc_ok
+                else "<span class='ko'>ERREUR</span>"
+            )
+            pred_txt = f"{pred_enc} (SP/Manchester)" if pred_enc == "SP" else pred_enc
+            if _finite(enc_src):
+                pred_txt += f" (p_SP={float(enc_src):.3f})"
+        else:
+            enc_state = "-"
+            pred_txt = "non disponible"
+        rows.append(
+            "<table class='mini'><thead><tr><th>Codage TM reel</th>"
+            "<th>Classe reelle</th><th>Codage predit</th><th>Statut</th>"
+            "</tr></thead>"
+            f"<tbody><tr><td>{html.escape(true_enc)}</td>"
+            f"<td>{true_cls}</td><td>{html.escape(pred_txt)}</td>"
+            f"<td>{enc_state}</td></tr></tbody></table>"
+        )
+    else:
+        rows.append(
+            "<table class='mini'><thead><tr><th>Codage TM</th></tr></thead>"
+            "<tbody><tr><td>sans objet (TM absente)</td></tr></tbody></table>"
+        )
     return "".join(rows)
 
 

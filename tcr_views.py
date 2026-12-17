@@ -33,6 +33,7 @@ from tcr_nn import (
     REL_FREQ_KEYS,
     TCRSpectrumDataset,
 )
+from tcr_sim import INTELSAT_MINOR_LABELS, STANDARD_LABELS, STANDARDS
 
 COMPONENT_LABELS = {
     "carrier": "Porteuse",
@@ -97,6 +98,14 @@ def _build_result_text(
     p_probs = pred["presence_prob"][i]
     pred_bool = [bool(p_probs[j] >= threshold) for j in range(4)]
     lines = ["RESULTATS SUR CETTE VUE (canal 0 + rampe canal 1)"]
+    true_std = str(raw["standard"][i]) if "standard" in raw else "ESA"
+    if "standard_class" in pred:
+        pred_std = STANDARDS[int(pred["standard_class"][i])]
+        etat_std = "OK" if pred_std == true_std else "ERREUR"
+        lines.append(
+            f"Norme            : vraie {STANDARD_LABELS.get(true_std, true_std)} | "
+            f"est. {STANDARD_LABELS.get(pred_std, pred_std)} ({etat_std})"
+        )
     lines.append("Presences :")
     for j, name in enumerate(COMPONENTS):
         truth = bool(raw[f"{name}_present"][i])
@@ -155,13 +164,27 @@ def _build_result_text(
     else:
         lines.append(f"SNR              : non evalue (sans signal) | est. {est_snr:.2f} dB")
 
-    true_rate = int(raw["tm_symbol_rate"][i])
+    true_rate = float(raw["tm_symbol_rate"][i])
     pred_rate = int(symbol_rates[int(pred["rate_class"][i])])
+    pred_rate_cont = (
+        float(pred["rate_hz_cont"][i]) if "rate_hz_cont" in pred else float(pred_rate)
+    )
     if true_rate > 0:
-        etat = "OK" if true_rate == pred_rate else "ERREUR"
-        lines.append(
-            f"Debit TM         : vrai {true_rate} bauds | est. {pred_rate} bauds [{etat}]"
-        )
+        if true_std == "Intelsat":
+            rel = abs(pred_rate_cont - true_rate) / max(true_rate, 1e-9)
+            etat = "OK" if rel <= 0.10 else "ERREUR"
+            lines.append(
+                f"Debit TM         : vrai {true_rate:.1f} bauds | "
+                f"est. continu {pred_rate_cont:.1f} bauds "
+                f"(err {100.0 * (pred_rate_cont - true_rate) / true_rate:+.1f} %) [{etat}]"
+            )
+        else:
+            true_int = int(round(true_rate))
+            etat = "OK" if true_int == pred_rate else "ERREUR"
+            lines.append(
+                f"Debit TM         : vrai {true_int} bauds | est. {pred_rate} bauds [{etat}] "
+                f"(continu {pred_rate_cont:.0f})"
+            )
         true_code = str(raw["tm_encoding"][i]) if "tm_encoding" in raw else ""
         if true_code == "none":
             true_code = ""
@@ -179,6 +202,16 @@ def _build_result_text(
     else:
         lines.append("Debit TM         : sans objet (TM absente)")
         lines.append("Codage TM        : sans objet (TM absente)")
+
+    if "minor_tone_class" in raw and "minor_tone_class" in pred:
+        mt_true = int(raw["minor_tone_class"][i])
+        if 0 <= mt_true < len(INTELSAT_MINOR_LABELS):
+            mt_pred = int(pred["minor_tone_class"][i])
+            etat_mt = "OK" if mt_pred == mt_true else "ERREUR"
+            lines.append(
+                f"Classe mineure   : vraie {INTELSAT_MINOR_LABELS[mt_true]} Hz | "
+                f"est. {INTELSAT_MINOR_LABELS[mt_pred]} Hz [{etat_mt}]"
+            )
 
     return "\n".join(lines), lines
 
@@ -286,10 +319,27 @@ def _render_one(
         "presence_prob_minor": float(pred["presence_prob"][i, 3]),
         "snr_true_db": float(raw["snr_db"][i]) if _finite(raw["snr_db"][i]) else "",
         "snr_pred_db": float(pred["snr_db"][i]),
-        "rate_true_baud": int(raw["tm_symbol_rate"][i])
-        if int(raw["tm_symbol_rate"][i]) > 0
+        "standard_true": str(raw["standard"][i]) if "standard" in raw else "ESA",
+        "standard_pred": (
+            STANDARDS[int(pred["standard_class"][i])]
+            if "standard_class" in pred else ""
+        ),
+        "rate_true_baud": float(raw["tm_symbol_rate"][i])
+        if float(raw["tm_symbol_rate"][i]) > 0
         else "",
         "rate_pred_baud": int(symbol_rates[int(pred["rate_class"][i])]),
+        "rate_pred_cont_baud": (
+            float(pred["rate_hz_cont"][i]) if "rate_hz_cont" in pred else ""
+        ),
+        "minor_tone_true": (
+            INTELSAT_MINOR_LABELS[int(raw["minor_tone_class"][i])]
+            if "minor_tone_class" in raw and int(raw["minor_tone_class"][i]) >= 0
+            else ""
+        ),
+        "minor_tone_pred": (
+            INTELSAT_MINOR_LABELS[int(pred["minor_tone_class"][i])]
+            if "minor_tone_class" in pred else ""
+        ),
         "encoding_true": (
             str(raw["tm_encoding"][i])
             if "tm_encoding" in raw and str(raw["tm_encoding"][i]) != "none"
@@ -405,18 +455,51 @@ def _html_table(rec: dict[str, Any]) -> str:
 
     true_rate = rec["rate_true_baud"]
     pred_rate = rec["rate_pred_baud"]
-    rate_ok = (true_rate == "") or (int(true_rate) == int(pred_rate))
+    true_std = str(rec.get("standard_true", "ESA") or "ESA")
+    pred_std = str(rec.get("standard_pred", "") or "")
+    std_ok = (not pred_std) or (pred_std == true_std)
+    pred_cont = rec.get("rate_pred_cont_baud", "")
+    if true_rate == "":
+        rate_ok = True
+        rate_txt = "sans objet"
+    elif true_std == "Intelsat" and _finite(pred_cont):
+        rel = abs(float(pred_cont) - float(true_rate)) / max(float(true_rate), 1e-9)
+        rate_ok = rel <= 0.10
+        rate_txt = f"{float(pred_cont):.1f} ba (err {100.0 * (float(pred_cont) - float(true_rate)) / float(true_rate):+.1f} %)"
+    else:
+        rate_ok = int(round(float(true_rate))) == int(pred_rate)
+        rate_txt = f"{pred_rate} ba"
     rows.append(
-        "<table class='mini'><thead><tr><th>SNR vrai</th><th>SNR estime</th>"
-        "<th>Erreur</th><th>Debit vrai</th><th>Debit estime</th></tr></thead>"
-        f"<tbody><tr><td>{_fmt(rec['snr_true_db'], '.2f', ' dB')}</td>"
+        "<table class='mini'><thead><tr><th>Norme vraie</th><th>Norme estimee</th>"
+        "<th>SNR vrai</th><th>SNR estime</th><th>Debit vrai</th><th>Debit estime</th>"
+        "</tr></thead>"
+        f"<tbody><tr><td>{STANDARD_LABELS.get(true_std, true_std)}</td>"
+        f"<td>{STANDARD_LABELS.get(pred_std, pred_std) if pred_std else '-'} "
+        + ("<span class='ok'>OK</span>" if std_ok else "<span class='ko'>ERREUR</span>")
+        + f"</td><td>{_fmt(rec['snr_true_db'], '.2f', ' dB')}</td>"
         f"<td>{_fmt(rec['snr_pred_db'], '.2f', ' dB')}</td>"
-        f"<td>{_fmt(float(rec['snr_pred_db']) - float(rec['snr_true_db']) if _finite(rec['snr_true_db']) else None, '+.2f', ' dB')}</td>"
-        f"<td>{true_rate if true_rate != '' else 'sans objet'} ba</td>"
-        f"<td>{pred_rate} ba "
+        f"<td>{f'{float(true_rate):.1f} ba' if true_rate != '' else 'sans objet'}</td>"
+        f"<td>{rate_txt} "
         + ("<span class='ok'>OK</span>" if rate_ok else "<span class='ko'>ERREUR</span>")
         + "</td></tr></tbody></table>"
     )
+    mt_true = rec.get("minor_tone_true", "")
+    mt_pred = rec.get("minor_tone_pred", "")
+    if mt_true or mt_pred:
+        mt_ok = (not mt_true) or (mt_true == mt_pred)
+        mt_state = (
+            "<span class='ok'>OK</span>"
+            if mt_ok
+            else "<span class='ko'>ERREUR</span>"
+        )
+        rows.append(
+            "<table class='mini'><thead><tr><th>Classe ton mineur vraie</th>"
+            "<th>Classe predite</th><th>Statut</th></tr></thead>"
+            f"<tbody><tr><td>{html.escape(str(mt_true or '-'))} Hz</td>"
+            f"<td>{html.escape(str(mt_pred or '-'))} Hz</td>"
+            f"<td>{mt_state}</td>"
+            "</tr></tbody></table>"
+        )
     true_enc = str(rec.get("encoding_true", "") or "")
     pred_enc = str(rec.get("encoding_pred", "") or "")
     enc_src = rec.get("encoding_sp_prob", "")

@@ -21,7 +21,57 @@ from typing import Any
 
 import numpy as np
 
+from tcr_features import (
+    VIDEO_F_MAX_HZ,
+    VIDEO_F_MIN_HZ,
+    VIDEO_N_BINS,
+    detrend_phase,
+    video_feature_from_phase,
+)
 from tcr_sim import sig_windows
+
+# Bandes de boucle 2BL proposees pour l'etude (Hz). La valeur par defaut
+# retenue est 100 Hz : elle preserve les tons mineurs Intelsat jusqu'a
+# 35.4 Hz tout en suivant le reliquat de porteuse.
+PLL_TWO_BL_CHOICES_HZ = (10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0)
+PLL_DEFAULT_TWO_BL_HZ = 100.0
+
+
+def two_bl_to_natural_hz(two_bl_hz: float, damping: float = 0.707) -> float:
+    """Convertit la bande de boucle 2BL (Hz) en frequence naturelle f_n (Hz).
+
+    Pour le filtre de boucle proportionnel-integral utilise ici, la bande
+    equivalente unilaterale vaut B_L = pi*f_n*(zeta + 1/(4*zeta)), soit
+    2*B_L = 2*pi*f_n*(zeta + 1/(4*zeta)). Pour zeta = 0.707, 2BL = 6.664*f_n.
+    """
+    zeta = float(damping)
+    factor = 2.0 * math.pi * (zeta + 1.0 / (4.0 * zeta))
+    return float(two_bl_hz) / factor
+
+
+def natural_to_two_bl_hz(loop_hz: float, damping: float = 0.707) -> float:
+    """Inverse de ``two_bl_to_natural_hz``."""
+    zeta = float(damping)
+    return float(loop_hz) * 2.0 * math.pi * (zeta + 1.0 / (4.0 * zeta))
+
+
+def loop_attenuation_at_frequency(
+    f_hz: float, two_bl_hz: float, damping: float = 0.707
+) -> float:
+    """Gain |1 - H(j2*pi*f)| du residu de phase pour un ton a ``f_hz``.
+
+    1 = ton intact dans le spectre video, 0 = ton absorbe par la PLL.
+    """
+    fn = two_bl_to_natural_hz(two_bl_hz, damping)
+    if fn <= 0:
+        return 1.0
+    x = float(f_hz) / fn
+    # 1 - H(s) = s^2 / (s^2 + 2*zeta*wn*s + wn^2), avec s = j*wn*x.
+    num = -x * x
+    den_r = 1.0 - x * x
+    den_i = 2.0 * float(damping) * x
+    den = math.hypot(den_r, den_i)
+    return abs(num) / max(den, 1e-30)
 
 
 def estimate_residual_carrier(
@@ -115,6 +165,7 @@ def pll_downconvert(
     loop_hz: float = 300.0,
     damping: float = 0.707,
     phi_init_rad: float = 0.0,
+    two_bl_hz: float | None = None,
 ) -> tuple[np.ndarray, dict[str, float]]:
     """Transpose le signal IQ en bande de base avec une PLL du 2e ordre.
 
@@ -136,6 +187,8 @@ def pll_downconvert(
     if fs <= 0:
         raise ValueError("Fréquence d'échantillonnage invalide.")
 
+    if two_bl_hz is not None:
+        loop_hz = two_bl_to_natural_hz(two_bl_hz, damping)
     wn = 2.0 * math.pi * float(loop_hz) / fs
     kp = 2.0 * float(damping) * wn
     ki = wn * wn
@@ -178,6 +231,7 @@ def pll_downconvert(
         "f_init_hz": float(f_init_hz),
         "f_final_hz": float(omega * fs / (2.0 * math.pi)),
         "loop_hz": float(loop_hz),
+        "two_bl_hz": float(natural_to_two_bl_hz(loop_hz, damping)),
         "damping": float(damping),
         "phase_init_rad": float(phi_init_rad),
     }
@@ -213,18 +267,7 @@ def pm_demodulate(
     phase = np.angle(bb).astype(np.float64)
     if unwrap:
         phase = np.unwrap(phase)
-    n = len(phase)
-    if n > 1 and detrend == "linear":
-        t = np.arange(n, dtype=np.float64)
-        tm = t.mean()
-        pm = phase.mean()
-        dt = t - tm
-        dp = phase - pm
-        slope = float(np.dot(dt, dp) / np.dot(dt, dt))
-        phase = dp - slope * dt
-    elif detrend != "none":
-        phase = phase - phase.mean()
-    return phase
+    return detrend_phase(phase, mode=detrend)
 
 
 def video_spectrum(
@@ -280,6 +323,7 @@ def compute_video_spectrum(
     refine_with_fft: bool = True,
     phase_segment_samples: int = 8192,
     search_hz: float = 5000.0,
+    two_bl_hz: float | None = None,
 ) -> dict[str, Any]:
     """Chaine complète estimation FFT -> PLL -> démodulation PM -> spectre vidéo.
 
@@ -310,7 +354,12 @@ def compute_video_spectrum(
         phi_pll = 0.0
 
     baseband, pll_info = pll_downconvert(
-        iq, fs, f_pll, loop_hz=loop_hz, phi_init_rad=phi_pll
+        iq,
+        fs,
+        f_pll,
+        loop_hz=loop_hz,
+        phi_init_rad=phi_pll,
+        two_bl_hz=two_bl_hz,
     )
     pll_info.update(
         {
@@ -337,6 +386,81 @@ def compute_video_spectrum(
         "psd_db": psd_db,
         "video": video,
         "baseband": bb,
+        "pll": pll_info,
+        "carrier_estimate": estimate,
+        "skipped_samples": int(skip),
+    }
+
+
+def compute_video_feature(
+    iq: np.ndarray,
+    fs: float,
+    f_init_hz: float,
+    two_bl_hz: float = PLL_DEFAULT_TWO_BL_HZ,
+    n_bins: int = VIDEO_N_BINS,
+    f_min_hz: float = VIDEO_F_MIN_HZ,
+    f_max_hz: float = VIDEO_F_MAX_HZ,
+    n_fft: int = 8192,
+    skip_samples: int | None = None,
+    refine_with_fft: bool = True,
+    phase_segment_samples: int = 8192,
+    search_hz: float = 5000.0,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Chaine PLL -> demodulation PM -> spectre video sur grille log.
+
+    Retourne ``(video_db, info)`` ou ``video_db`` a la forme ``(n_bins,)`` et
+    ``info`` contient les informations PLL (dont ``f_init_hz``, ``f_final_hz``
+    et ``two_bl_hz``).
+    """
+    if refine_with_fft:
+        estimate = estimate_residual_carrier(
+            iq,
+            fs,
+            f_init_hz,
+            search_hz=search_hz,
+            phase_segment_samples=phase_segment_samples,
+        )
+        f_pll = float(estimate["f_refined_hz"])
+        phi_pll = float(estimate["phase_rad"])
+    else:
+        estimate = {
+            "f_network_hz": float(f_init_hz),
+            "f_refined_hz": float(f_init_hz),
+            "phase_rad": 0.0,
+            "amplitude": 0.0,
+            "phase_segment_samples": 0.0,
+        }
+        f_pll = float(f_init_hz)
+        phi_pll = 0.0
+    baseband, pll_info = pll_downconvert(
+        iq, fs, f_pll, phi_init_rad=phi_pll, two_bl_hz=two_bl_hz
+    )
+    n = len(baseband)
+    if skip_samples is None:
+        skip = min(1024, n // 16)
+    else:
+        skip = max(0, min(int(skip_samples), max(0, n - 4)))
+    bb = baseband[skip:]
+    phase = pm_demodulate(bb)
+    video_db = video_feature_from_phase(
+        phase,
+        fs,
+        n_bins=n_bins,
+        f_min_hz=f_min_hz,
+        f_max_hz=f_max_hz,
+    )
+    pll_info.update(
+        {
+            "f_network_hz": float(f_init_hz),
+            "f_fft_hz": float(estimate["f_refined_hz"]),
+            "phase_init_deg": float(math.degrees(phi_pll)),
+            "phase_segment_samples": float(estimate["phase_segment_samples"]),
+            "carrier_amplitude": float(estimate["amplitude"]),
+            "fft_refined": bool(refine_with_fft),
+            "skipped_samples": int(skip),
+        }
+    )
+    return video_db, {
         "pll": pll_info,
         "carrier_estimate": estimate,
         "skipped_samples": int(skip),

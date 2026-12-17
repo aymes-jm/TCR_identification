@@ -23,7 +23,21 @@ from tcr_nn import (
     INDEX_NAMES,
     load_model,
 )
-from tcr_sim import averaged_spectrum, corrected_psd_db, read_iq
+from tcr_features import VIDEO_N_BINS
+from tcr_pll import (
+    PLL_DEFAULT_TWO_BL_HZ,
+    PLL_TWO_BL_CHOICES_HZ,
+    compute_video_feature,
+)
+from tcr_sim import (
+    INTELSAT_MINOR_LABELS,
+    INTELSAT_MINOR_TONES_HZ,
+    STANDARD_LABELS,
+    STANDARDS,
+    averaged_spectrum,
+    corrected_psd_db,
+    read_iq,
+)
 
 COMPONENT_LABELS = {
     "carrier": "Porteuse globale",
@@ -47,6 +61,7 @@ def infer_file(
     n_avg: int | None = None,
     threshold: float = 0.5,
     device: str | None = None,
+    two_bl_hz: float = PLL_DEFAULT_TWO_BL_HZ,
 ) -> dict[str, Any]:
     iq_path = Path(iq_path)
     if iq_path.suffix == ".json":
@@ -62,6 +77,7 @@ def infer_file(
         threshold=threshold,
         device=device,
         file_label=str(desc_path),
+        two_bl_hz=two_bl_hz,
     )
     return result
 
@@ -75,6 +91,7 @@ def infer_iq(
     device: str | None = None,
     file_label: str = "<IQ>",
     model_bundle: tuple[Any, dict[str, Any]] | None = None,
+    two_bl_hz: float = PLL_DEFAULT_TWO_BL_HZ,
 ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
     """Analyse un signal IQ deja en memoire.
 
@@ -120,9 +137,39 @@ def infer_iq(
     ramp = np.linspace(-1.0, 1.0 - 2.0 / n_fft, n_fft, dtype=np.float32)
     x = torch.from_numpy(np.stack([x_db, ramp], axis=0))[None].to(model_device)
 
+    # Premiere passe RF (sans video) pour obtenir une frequence de porteuse.
+    use_video = bool(getattr(model, "use_video", False)) and bool(
+        checkpoint.get("has_video", getattr(model, "use_video", False))
+    )
     with torch.inference_mode():
-        out = model(x)
+        out = model(x, None)
         dec = model.decode(out, fs)
+
+    # Chaine PLL(2BL) -> demodulation PM -> spectre video haute resolution.
+    p_pres0 = dec["presence_prob"][0].detach().cpu().numpy()
+    freq0 = dec["freq_hz"][0].detach().cpu().numpy()
+    video_info: dict[str, Any] | None = None
+    video_norm = np.zeros((1, VIDEO_N_BINS), dtype=np.float32)
+    if use_video and bool(p_pres0[0] >= threshold):
+        video_db, video_info = compute_video_feature(
+            iq,
+            fs,
+            f_init_hz=float(freq0[0]),
+            two_bl_hz=float(two_bl_hz),
+            n_bins=int(getattr(model, "n_video_bins", VIDEO_N_BINS)),
+            search_hz=10_000.0,
+        )
+        v_mean = checkpoint.get("norm", {}).get("video_mean")
+        v_std = checkpoint.get("norm", {}).get("video_std")
+        if v_mean is not None and v_std is not None and float(v_std) > 0:
+            v_norm = (video_db - float(v_mean)) / float(v_std)
+            video_norm = np.clip(v_norm, -8.0, 8.0).astype(np.float32)[None, :]
+        with torch.inference_mode():
+            video_t = torch.from_numpy(video_norm).to(model_device)
+            out = model(x, video_t)
+            dec = model.decode(out, fs)
+    elif not use_video:
+        video_info = None
 
     symbol_rates = tuple(int(r) for r in checkpoint["symbol_rates"])
     p_pres = dec["presence_prob"][0].detach().cpu().numpy()
@@ -134,6 +181,21 @@ def infer_iq(
     has_encoding = bool(checkpoint.get("has_encoding", True))
     encoding_prob = float(dec["encoding_prob"][0].detach().cpu().numpy())
     encoding_class = int(dec["encoding_class"][0].detach().cpu().numpy())
+
+    has_extended = bool(checkpoint.get("has_extended", "standard_class" in dec))
+    if has_extended and "standard_class" in dec:
+        std_prob = dec["standard_prob"][0].detach().cpu().numpy()
+        std_class = int(dec["standard_class"][0].detach().cpu().numpy())
+        standard = STANDARDS[std_class]
+        mt_prob = dec["minor_tone_prob"][0].detach().cpu().numpy()
+        mt_class = int(dec["minor_tone_class"][0].detach().cpu().numpy())
+        rate_cont_hz = float(dec["rate_hz_cont"][0].detach().cpu().numpy())
+    else:
+        standard = "ESA"
+        std_prob = np.array([1.0, 0.0], dtype=np.float64)
+        mt_prob = np.full(len(INTELSAT_MINOR_TONES_HZ), 1.0 / len(INTELSAT_MINOR_TONES_HZ))
+        mt_class = 0
+        rate_cont_hz = float(symbol_rates[rate_class])
 
     carrier_present = bool(p_pres[0] >= threshold)
     result: dict[str, Any] = {
@@ -148,6 +210,16 @@ def infer_iq(
         "carrier_offset_hz": float(freq_hz[0]),
         "snr_db": snr_db,
         "snr_estimate_db": snr_db,
+        "standard": standard,
+        "standard_label": STANDARD_LABELS.get(standard, standard),
+        "standard_probs": {
+            STANDARDS[i]: float(std_prob[i]) for i in range(len(STANDARDS))
+        },
+        "standard_prob_esa": float(std_prob[0]),
+        "standard_prob_intelsat": float(std_prob[1]) if len(std_prob) > 1 else 0.0,
+        "pll_2bl_hz": float(two_bl_hz),
+        "pll_2bl_choices_hz": [float(v) for v in PLL_TWO_BL_CHOICES_HZ],
+        "pll_info": video_info["pll"] if video_info else None,
     }
     for j, name in enumerate(INDEX_NAMES, start=1):
         present = bool(p_pres[j] >= threshold)
@@ -162,7 +234,11 @@ def infer_iq(
         else:
             result[f"{name}_freq_hz"] = float(freq_hz[j])
             result[f"{name}_freq_rel_hz"] = float(freq_hz[j] - freq_hz[0])
-    result["tm_symbol_rate"] = int(symbol_rates[rate_class])
+    result["tm_symbol_rate_cont_hz"] = rate_cont_hz
+    if standard == "Intelsat":
+        result["tm_symbol_rate"] = int(round(rate_cont_hz))
+    else:
+        result["tm_symbol_rate"] = int(symbol_rates[rate_class])
     result["tm_symbol_rate_prob"] = float(rate_prob[rate_class])
     result["tm_symbol_rate_probs"] = {
         str(int(r)): float(p) for r, p in zip(symbol_rates, rate_prob)
@@ -193,6 +269,29 @@ def infer_iq(
     result["presence_ton_mineur"] = result["minor_present"]
     result["indice_modulation_ton_mineur"] = result["minor_mod_index"]
     result["frequence_ton_mineur_hz"] = result["minor_freq_hz"]
+    result["minor_tone_class"] = int(mt_class) if has_extended else None
+    result["minor_tone_class_label"] = (
+        INTELSAT_MINOR_LABELS[mt_class] if has_extended else None
+    )
+    result["minor_tone_class_hz"] = (
+        float(INTELSAT_MINOR_TONES_HZ[mt_class]) if has_extended else None
+    )
+    result["minor_tone_class_prob"] = float(mt_prob[mt_class]) if has_extended else None
+    result["minor_tone_class_probs"] = (
+        {
+            INTELSAT_MINOR_LABELS[i]: float(mt_prob[i])
+            for i in range(len(INTELSAT_MINOR_LABELS))
+        }
+        if has_extended
+        else None
+    )
+    # Alias francais pour les nouveaux champs Intelsat / norme / 2BL.
+    result["norme"] = result["standard_label"]
+    result["debit_symbole_tm_continu_hz"] = result["tm_symbol_rate_cont_hz"]
+    result["bande_boucle_2bl_hz"] = result["pll_2bl_hz"]
+    result["classe_ton_mineur"] = result["minor_tone_class_label"]
+    if result["tm_encoding"] is not None and "codage_tm" not in result:
+        result["codage_tm"] = result["tm_encoding"]
     return result, spectrum_db, freqs
 
 
@@ -209,8 +308,11 @@ def print_result(result: dict[str, Any]) -> None:
         return
 
     print(f"PORTEUSE GLOBALE : PRESENTE (p={result['carrier_presence_prob']:.3f})")
+    print(f"  norme                      : {result.get('standard_label', result.get('standard', 'ESA/ECSS'))}")
     print(f"  offset de frequence        : {result['carrier_offset_hz']/1e3:+.3f} kHz")
     print(f"  SNR estime                 : {result['snr_db']:.2f} dB")
+    if result.get("pll_info"):
+        print(f"  PLL 2BL                    : {result.get('pll_2bl_hz', 0):.0f} Hz")
     print()
 
     def line(name: str, present: bool, prob: float) -> str:
@@ -222,10 +324,16 @@ def print_result(result: dict[str, Any]) -> None:
         print(f"    {INDEX_LABELS['tm']:<22}: {result['tm_mod_index']:.3f} rad")
         print(f"    frequence sous-porteuse : {result['tm_subcarrier_rel_hz']/1e3:.3f} kHz (relative)")
         print(f"                              {result['tm_subcarrier_hz']/1e3:.3f} kHz (absolue)")
-        print(
-            f"    debit symbole           : {result['tm_symbol_rate']} bauds "
-            f"(p={result['tm_symbol_rate_prob']:.3f})"
-        )
+        if result.get("standard") == "Intelsat":
+            print(
+                f"    debit symbole           : {result['tm_symbol_rate']} bauds "
+                f"(estimation continue {result['tm_symbol_rate_cont_hz']:.1f} bauds)"
+            )
+        else:
+            print(
+                f"    debit symbole           : {result['tm_symbol_rate']} bauds "
+                f"(p={result['tm_symbol_rate_prob']:.3f})"
+            )
         if result.get("tm_encoding") is not None:
             enc_label = "SP (Manchester)" if result["tm_encoding"] == "SP" else "NRZ"
             print(
@@ -248,6 +356,11 @@ def print_result(result: dict[str, Any]) -> None:
         print(f"    {INDEX_LABELS['minor']:<22}: {result['minor_mod_index']:.3f} rad")
         print(f"    frequence               : {result['minor_freq_rel_hz']/1e3:.3f} kHz (relative)")
         print(f"                              {result['minor_freq_hz']/1e3:.3f} kHz (absolue)")
+        if result.get("minor_tone_class_label") is not None:
+            print(
+                f"    classe Intelsat         : {result['minor_tone_class_label']} Hz "
+                f"(p={result['minor_tone_class_prob']:.3f})"
+            )
     print("=" * 72)
 
 
@@ -258,6 +371,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-avg", type=int, default=None, help="nombre de salves moyennees")
     p.add_argument("--threshold", type=float, default=0.5)
     p.add_argument("--device", default="auto")
+    p.add_argument(
+        "--two-bl",
+        type=float,
+        default=PLL_DEFAULT_TWO_BL_HZ,
+        help="bande de boucle PLL 2BL en Hz (10, 30, 100, 300, 1000 ou 3000)",
+    )
     p.add_argument("--out", type=Path, default=None, help="sauvegarde du resultat en JSON")
     p.add_argument("--plot", type=Path, default=None, help="figure spectre + detections (PNG)")
     return p
@@ -303,6 +422,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         n_avg=args.n_avg,
         threshold=args.threshold,
         device=device,
+        two_bl_hz=args.two_bl,
     )
     print_result(result)
     if args.out is not None:

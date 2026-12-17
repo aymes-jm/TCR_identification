@@ -28,8 +28,19 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 
 from infer import infer_iq
 from tcr_nn import load_model
-from tcr_pll import compute_video_spectrum
-from tcr_sim import FS_RANGE_HZ, SimConfig, read_iq, sample_params, synthesize
+from tcr_pll import (
+    PLL_DEFAULT_TWO_BL_HZ,
+    PLL_TWO_BL_CHOICES_HZ,
+    compute_video_spectrum,
+)
+from tcr_sim import (
+    FS_RANGE_HZ,
+    STANDARD_LABELS,
+    SimConfig,
+    read_iq,
+    sample_params,
+    synthesize,
+)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -47,6 +58,11 @@ LABELS = {
 }
 
 # (libelle affiche dans la liste deroulante, nom de cas force ou None)
+STANDARD_CHOICES: list[tuple[str, str | None]] = [
+    ("Aléatoire (ESA/Intelsat)", None),
+    ("ESA/ECSS", "ESA"),
+    ("Intelsat/COMSAT", "Intelsat"),
+]
 SIM_CHOICES: list[tuple[str, str | None]] = [
     ("Aléatoire (cas tiré au hasard)", None),
     ("carrier — porteuse seule", "carrier"),
@@ -79,13 +95,14 @@ def simulate_iq(
     case: str | None = None,
     seed: int | None = None,
     n_avg: int | None = None,
+    standard: str | None = None,
 ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any], int]:
     """Simule un signal TCR en memoire (sans ecriture disque)."""
     if seed is None:
         seed = int(np.random.SeedSequence().entropy % (2**31 - 1))
     rng = np.random.default_rng(int(seed))
     cfg = SimConfig(fixed_n_avg=n_avg, fs_range=FS_RANGE_HZ)
-    params = sample_params(rng, cfg, force_case=case)
+    params = sample_params(rng, cfg, force_case=case, force_standard=standard)
     n_avg_used = int(cfg.n_avg_for(rng))
     fs = cfg.fs_for(rng)
     n_samples = n_avg_used * cfg.n_fft
@@ -127,8 +144,12 @@ def result_blocks(result: dict[str, Any]) -> list[tuple[str, str]]:
         return blocks
 
     add(f"PORTEUSE GLOBALE : PRÉSENTE  (p = {carrier_p:.3f})", "ok")
+    std_label = result.get("standard_label", "ESA/ECSS")
+    add(f"  Norme               : {std_label}")
     add(f"  Offset de fréquence : {_fmt_freq(result['carrier_offset_hz'])}")
     add(f"  SNR estimé          : {result['snr_db']:.2f} dB")
+    if result.get("pll_2bl_hz") is not None:
+        add(f"  Bande de boucle 2BL : {float(result['pll_2bl_hz']):.0f} Hz")
     add("")
 
     # Telemetrie
@@ -138,16 +159,22 @@ def result_blocks(result: dict[str, Any]) -> list[tuple[str, str]]:
         add(f"  Indice de modulation : {result['tm_mod_index']:.3f} rad")
         add(f"  Sous-porteuse rel.   : {_fmt_freq(result['tm_subcarrier_rel_hz'])}")
         add(f"  Sous-porteuse abs.   : {_fmt_freq(result['tm_subcarrier_hz'])}")
-        add(
-            f"  Débit symbole        : {result['tm_symbol_rate']} bauds  "
-            f"(p = {result['tm_symbol_rate_prob']:.3f})"
-        )
-        probs = result.get("tm_symbol_rate_probs", {})
-        if probs:
-            txt = "  Probabilités débit   : " + " | ".join(
-                f"{r}: {pr:.3f}" for r, pr in probs.items()
+        if result.get("standard") == "Intelsat":
+            add(
+                f"  Débit symbole        : {result['tm_symbol_rate']} bauds  "
+                f"(continu {float(result.get('tm_symbol_rate_cont_hz', 0.0)):.1f} bauds)"
             )
-            add(txt, "muted")
+        else:
+            add(
+                f"  Débit symbole        : {result['tm_symbol_rate']} bauds  "
+                f"(p = {result['tm_symbol_rate_prob']:.3f})"
+            )
+            probs = result.get("tm_symbol_rate_probs", {})
+            if probs:
+                txt = "  Probabilités débit   : " + " | ".join(
+                    f"{r}: {pr:.3f}" for r, pr in probs.items()
+                )
+                add(txt, "muted")
         if result.get("tm_encoding") is not None:
             enc = str(result["tm_encoding"])
             enc_label = "SP (Manchester)" if enc == "SP" else "NRZ"
@@ -176,6 +203,11 @@ def result_blocks(result: dict[str, Any]) -> list[tuple[str, str]]:
         add(f"  Indice de modulation : {result['minor_mod_index']:.3f} rad")
         add(f"  Fréquence relative   : {_fmt_freq(result['minor_freq_rel_hz'])}")
         add(f"  Fréquence absolue    : {_fmt_freq(result['minor_freq_hz'])}")
+        if result.get("minor_tone_class_label") is not None:
+            add(
+                f"  Classe Intelsat      : {result['minor_tone_class_label']} Hz  "
+                f"(p = {float(result.get('minor_tone_class_prob', 0.0)):.3f})"
+            )
     else:
         add(f"TON MINEUR : ABSENT  (p = {p:.3f})", "ko")
     return blocks
@@ -200,7 +232,8 @@ def truth_blocks(
 
     n_samples = n_avg * n_fft
     add(f"Simulation — graine {seed}", "title")
-    add(f"Cas simulé : {params['case']}", "field")
+    std = str(params.get("standard", "ESA"))
+    add(f"Cas simulé : {params['case']} — norme {STANDARD_LABELS.get(std, std)}", "field")
     add(
         f"Fs : {fs:,.0f} Hz | FFT : {n_fft} | salves : {n_avg} | échantillons : {n_samples:,}".replace(
             ",", " "
@@ -222,7 +255,9 @@ def truth_blocks(
         add(f"  Indice de modulation : {params['tm_mod_index']:.3f} rad")
         add(f"  Sous-porteuse rel.   : {_fmt_freq(params['tm_subcarrier_rel_hz'])}")
         add(f"  Sous-porteuse abs.   : {_fmt_freq(params['tm_subcarrier_hz'])}")
-        add(f"  Débit symbole        : {params['tm_symbol_rate']} bauds")
+        sr = params["tm_symbol_rate"]
+        sr_txt = f"{sr:.1f} bauds" if not float(sr).is_integer() else f"{int(sr)} bauds"
+        add(f"  Débit symbole        : {sr_txt}")
         if params.get("tm_encoding"):
             add(f"  Codage               : {params['tm_encoding']}")
     else:
@@ -241,6 +276,10 @@ def truth_blocks(
         add(f"  Indice de modulation : {params['minor_mod_index']:.3f} rad")
         add(f"  Fréquence relative   : {_fmt_freq(params['minor_freq_rel_hz'])}")
         add(f"  Fréquence absolue    : {_fmt_freq(params['minor_freq_hz'])}")
+        mt_cls = params.get("minor_tone_class", -1)
+        if std == "Intelsat" and int(mt_cls) >= 0:
+            from tcr_sim import INTELSAT_MINOR_LABELS
+            add(f"  Classe Intelsat      : {INTELSAT_MINOR_LABELS[int(mt_cls)]} Hz", "muted")
         submod = params.get("minor_submod")
         if submod is not None:
             add(
@@ -291,6 +330,8 @@ class TcrGui:
         self.threshold_var = tk.StringVar(value="0.5")
         self.navg_var = tk.StringVar(value="auto")
         self.case_var = tk.StringVar(value=SIM_CHOICES[0][0])
+        self.standard_var = tk.StringVar(value=STANDARD_CHOICES[0][0])
+        self.two_bl_var = tk.StringVar(value=f"{PLL_DEFAULT_TWO_BL_HZ:.0f}")
         self.seed_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Prêt — ouvrez un descripteur JSON ou simulez un signal.")
 
@@ -347,6 +388,24 @@ class TcrGui:
             src, text="Exporter résultat JSON…", command=self.export_result, state="disabled"
         )
         self.export_btn.grid(row=0, column=8)
+        ttk.Label(src, text="Norme :").grid(row=1, column=2, padx=(8, 4), pady=(5, 0), sticky="e")
+        ttk.Combobox(
+            src,
+            textvariable=self.standard_var,
+            values=[label for label, _ in STANDARD_CHOICES],
+            width=24,
+            state="readonly",
+        ).grid(row=1, column=3, columnspan=2, sticky="w", pady=(5, 0))
+        ttk.Label(src, text="Boucle PLL 2BL (Hz) :").grid(
+            row=1, column=5, padx=(4, 2), pady=(5, 0), sticky="e"
+        )
+        ttk.Combobox(
+            src,
+            textvariable=self.two_bl_var,
+            values=[f"{v:.0f}" for v in PLL_TWO_BL_CHOICES_HZ],
+            width=8,
+            state="readonly",
+        ).grid(row=1, column=6, sticky="w", pady=(5, 0))
 
         # --- Parametres -------------------------------------------------
         cfg = ttk.LabelFrame(outer, text="Modèle et prétraitement", padding=(8, 6))
@@ -557,7 +616,7 @@ class TcrGui:
                 "Spectre vidéo (après PLL et démodulation PM) — "
                 f"réseau {f_net / 1e3:+.2f} kHz → FFT {f_fft / 1e3:+.2f} kHz, "
                 f"φ0={phase0:+.2f}° → {pll_info.get('f_final_hz', 0.0) / 1e3:+.2f} kHz "
-                f"(boucle {pll_info.get('loop_hz', 0.0):.0f} Hz)",
+                f"(2BL={pll_info.get('two_bl_hz', 0.0):.0f} Hz, f_n={pll_info.get('loop_hz', 0.0):.1f} Hz)",
                 fontsize=9,
             )
             if self.ax_video.get_legend_handles_labels()[0]:
@@ -609,6 +668,15 @@ class TcrGui:
             raise ValueError("Le seuil de présence doit être un nombre entre 0 et 1.") from exc
         if not (0.0 < val < 1.0):
             raise ValueError("Le seuil de présence doit être strictement entre 0 et 1.")
+        return val
+
+    def _two_bl(self) -> float:
+        try:
+            val = float(self.two_bl_var.get().replace(",", "."))
+        except ValueError as exc:
+            raise ValueError("La bande de boucle 2BL doit être un nombre en Hz.") from exc
+        if val <= 0:
+            raise ValueError("La bande de boucle 2BL doit être strictement positive.")
         return val
 
     def _navg_override(self) -> int | None:
@@ -716,6 +784,7 @@ class TcrGui:
         try:
             threshold = self._threshold()
             n_avg_override = self._navg_override()
+            two_bl_hz = self._two_bl()
             model_path = self._model_path()
             device_choice = self.device_var.get()
             if p.suffix.lower() == ".json":
@@ -739,11 +808,15 @@ class TcrGui:
                 device=None if device_choice == "auto" else device_choice,
                 file_label=str(desc_path),
                 model_bundle=bundle,
+                two_bl_hz=two_bl_hz,
             )
             video = None
             if result["carrier_present"]:
                 video = compute_video_spectrum(
-                    iq, float(result["fs_hz"]), float(result["carrier_offset_hz"])
+                    iq,
+                    float(result["fs_hz"]),
+                    float(result["carrier_offset_hz"]),
+                    two_bl_hz=two_bl_hz,
                 )
             elapsed = time.perf_counter() - t0
             self._after_analysis(
@@ -764,6 +837,7 @@ class TcrGui:
         try:
             threshold = self._threshold()
             navg_override = self._navg_override()
+            two_bl_hz = self._two_bl()
             model_path = self._model_path()
             device_choice = self.device_var.get()
             seed_txt = self.seed_var.get().strip()
@@ -776,12 +850,13 @@ class TcrGui:
                 seed = None
             label = self.case_var.get()
             case = dict(SIM_CHOICES).get(label, None)
+            standard = dict(STANDARD_CHOICES).get(self.standard_var.get(), None)
 
             self._set_busy(True)
             self.status_var.set("Simulation et analyse en cours…")
             t0 = time.perf_counter()
             iq, desc, params, used_seed = simulate_iq(
-                case=case, seed=seed, n_avg=navg_override
+                case=case, seed=seed, n_avg=navg_override, standard=standard
             )
             bundle = self._get_bundle(model_path, device_choice)
             result, spectrum_db, freqs = infer_iq(
@@ -793,11 +868,15 @@ class TcrGui:
                 device=None if device_choice == "auto" else device_choice,
                 file_label=f"<simulation, graine {used_seed}, cas {params['case']}>",
                 model_bundle=bundle,
+                two_bl_hz=two_bl_hz,
             )
             video = None
             if result["carrier_present"]:
                 video = compute_video_spectrum(
-                    iq, float(result["fs_hz"]), float(result["carrier_offset_hz"])
+                    iq,
+                    float(result["fs_hz"]),
+                    float(result["carrier_offset_hz"]),
+                    two_bl_hz=two_bl_hz,
                 )
             elapsed = time.perf_counter() - t0
             self._after_analysis(
@@ -843,6 +922,7 @@ class TcrGui:
                 "phase_segment_samples": pll.get("phase_segment_samples"),
                 "carrier_amplitude": pll.get("carrier_amplitude"),
                 "loop_hz": pll.get("loop_hz"),
+                "two_bl_hz": pll.get("two_bl_hz", self.last_result.get("pll_2bl_hz")),
                 "damping": pll.get("damping"),
                 "skipped_samples": self.last_video.get("skipped_samples"),
             }

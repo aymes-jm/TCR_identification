@@ -23,6 +23,9 @@ import torch  # noqa: E402
 
 from tcr_sim import (  # noqa: E402
     FS_RANGE_HZ,
+    INTELSAT_MAJOR_HZ,
+    INTELSAT_MINOR_TONES_HZ,
+    STANDARDS,
     SimConfig,
     averaged_spectrum,
     corrected_psd_db,
@@ -46,10 +49,12 @@ from tcr_nn import (  # noqa: E402
 
 class TestSimulator(unittest.TestCase):
     def test_parameters_ranges(self) -> None:
-        cfg = SimConfig(fixed_n_avg=32, p_noise=0.15)
+        # --- Norme ESA/ECSS : plages historiques -------------------------
+        cfg = SimConfig(fixed_n_avg=32, p_noise=0.15, standards=("ESA",))
         rng = np.random.default_rng(0)
         for _ in range(200):
             p = sample_params(rng, cfg)
+            self.assertEqual(p["standard"], "ESA")
             self.assertLessEqual(abs(p["carrier_offset_hz"]), 50_000.0)
             if p["tm_present"]:
                 self.assertAlmostEqual(
@@ -75,17 +80,52 @@ class TestSimulator(unittest.TestCase):
                 self.assertTrue(0.2 <= p["minor_mod_index"] <= 0.6)
                 self.assertLessEqual(abs(p["minor_freq_rel_hz"] / 20e3 - 1.0), 0.10 + 1e-9)
             self.assertTrue(5.0 <= p["snr_db"] <= 30.0)
-            self.assertEqual(
-                p["carrier_present"],
-                p["case"] != "noise",
-            )
+            self.assertEqual(p["carrier_present"], p["case"] != "noise")
+
+        # --- Norme Intelsat/COMSAT --------------------------------------
+        cfg_i = SimConfig(fixed_n_avg=32, p_noise=0.15, standards=("Intelsat",))
+        rng = np.random.default_rng(1)
+        for _ in range(300):
+            p = sample_params(rng, cfg_i)
+            self.assertEqual(p["standard"], "Intelsat")
+            self.assertTrue(5.0 <= p["snr_db"] <= 30.0)
+            if p["tm_present"]:
+                self.assertGreaterEqual(p["tm_subcarrier_rel_hz"], 50_000.0)
+                self.assertLessEqual(p["tm_subcarrier_rel_hz"], 80_000.0)
+                sr = float(p["tm_symbol_rate"])
+                self.assertGreaterEqual(sr, 500.0)
+                self.assertLessEqual(sr, p["tm_subcarrier_rel_hz"] / 2.0 + 1e-6)
+                if p["major_present"] or p["major_freq_rel_hz"]:
+                    pass
+                factor = 2.0 if p["tm_encoding"] == "SP-L" else 1.0
+                # Le lobe principal ne recouvre ni le ton majeur ni la garde.
+                self.assertGreaterEqual(
+                    p["tm_subcarrier_rel_hz"] - factor * sr,
+                    INTELSAT_MAJOR_HZ + 1000.0 - 1e-6,
+                )
+                self.assertIn(p["tm_encoding"], cfg.tm_encodings)
+            if p["major_present"]:
+                self.assertAlmostEqual(p["major_freq_rel_hz"], INTELSAT_MAJOR_HZ, places=6)
+            if p["minor_present"]:
+                self.assertIn(p["minor_freq_rel_hz"], INTELSAT_MINOR_TONES_HZ)
+                idx = INTELSAT_MINOR_TONES_HZ.index(p["minor_freq_rel_hz"])
+                self.assertEqual(p["minor_tone_class"], idx)
+            else:
+                self.assertEqual(p["minor_tone_class"], -1)
+            self.assertEqual(p["carrier_present"], p["case"] != "noise")
 
     def test_dataset_and_roundtrip(self) -> None:
         cfg = SimConfig(fixed_n_avg=16, p_noise=0.2)
         ds = generate_dataset(21, cfg, seed=1, verbose=False, stratified=True)
         self.assertEqual(ds["spectra"].shape, (21, cfg.n_fft))
         self.assertTrue(np.all(np.isfinite(ds["spectra"])))
+        self.assertIn("video_spectra", ds)
+        self.assertEqual(ds["video_spectra"].shape[:1], (21,))
+        self.assertGreater(ds["video_spectra"].shape[1], 100)
+        self.assertTrue(np.all(np.isfinite(ds["video_spectra"])))
         lab = ds["labels"]
+        self.assertTrue(set(np.asarray(lab["standard"])) <= set(STANDARDS))
+        self.assertTrue(np.all(lab["minor_tone_class"][lab["minor_present"] == 0] == -1))
         self.assertEqual(int(lab["carrier_present"].sum()), 17)
         self.assertEqual(int((lab["case"] == "noise").sum()), 4)
         # Les grandeurs des composantes absentes doivent etre NaN.
@@ -101,7 +141,13 @@ class TestSimulator(unittest.TestCase):
             save_dataset(ds, tmp)
             ds2 = load_dataset(tmp)
             np.testing.assert_allclose(ds["spectra"], ds2["spectra"])
+            np.testing.assert_allclose(ds["video_spectra"], ds2["video_spectra"])
             self.assertEqual(list(ds2["labels"]["case"]), list(lab["case"]))
+            self.assertEqual(list(ds2["labels"]["standard"]), list(lab["standard"]))
+            self.assertEqual(
+                list(ds2["labels"]["minor_tone_class"]),
+                list(lab["minor_tone_class"]),
+            )
 
     def test_iq_roundtrip(self) -> None:
         rng = np.random.default_rng(0)
@@ -187,6 +233,10 @@ class TestSimulator(unittest.TestCase):
             tds.targets["fs"].numpy().astype(float), fs_vals, rtol=1e-6
         )
         self.assertTrue(torch.isfinite(tds.x).all())
+        self.assertTrue(torch.isfinite(tds.video_x).all())
+        self.assertEqual(tuple(tds.video_x.shape)[1], tds.n_video_bins)
+        for key in ("standard", "minor_tone", "rate_cont", "rate_cont_mask"):
+            self.assertIn(key, tds.targets)
 
 
 class TestModel(unittest.TestCase):
@@ -194,18 +244,30 @@ class TestModel(unittest.TestCase):
         cfg = SimConfig(fixed_n_avg=16, p_noise=0.1)
         ds = generate_dataset(12, cfg, seed=4, verbose=False, stratified=True)
         torch_ds = TCRSpectrumDataset(ds)
-        x = torch.stack([torch_ds[i][0] for i in range(4)])
+        samples = [torch_ds[i] for i in range(4)]
+        x = torch.stack([s[0] for s in samples])
+        video = torch.stack([s[1]["video"] for s in samples])
         model = TCRNet(n_bins=cfg.n_fft, n_rates=len(torch_ds.symbol_rates))
-        out = model(x)
+        out = model(x, video)
         self.assertEqual(tuple(out["presence_logits"].shape), (4, 4))
         self.assertEqual(tuple(out["hm_logits"].shape), (4, 4, cfg.n_fft))
         self.assertEqual(tuple(out["index_logits"].shape), (4, 3))
         self.assertEqual(tuple(out["rate_logits"].shape), (4, 5))
+        self.assertEqual(tuple(out["standard_logits"].shape), (4, len(STANDARDS)))
+        self.assertEqual(tuple(out["minor_tone_logits"].shape), (4, 3))
+        self.assertEqual(tuple(out["rate_cont_logit"].shape), (4,))
+        # La branche video est optionnelle (compatibilite ascendante).
+        out_no_video = model(x)
+        self.assertEqual(tuple(out_no_video["presence_logits"].shape), (4, 4))
         dec = model.decode(out, cfg.fs)
         self.assertEqual(tuple(dec["freq_hz"].shape), (4, 4))
         self.assertEqual(tuple(dec["encoding_prob"].shape), (4,))
         self.assertEqual(tuple(dec["encoding_class"].shape), (4,))
+        self.assertEqual(tuple(dec["standard_prob"].shape), (4, len(STANDARDS)))
+        self.assertEqual(tuple(dec["minor_tone_prob"].shape), (4, 3))
+        self.assertEqual(tuple(dec["rate_hz_cont"].shape), (4,))
         self.assertTrue(torch.isfinite(dec["freq_hz"]).all())
+        self.assertTrue((dec["rate_hz_cont"] >= 500.0).all())
         self.assertTrue(((dec["presence_prob"] >= 0) & (dec["presence_prob"] <= 1)).all())
         dec_vec = model.decode(out, torch.full((4,), cfg.fs))
         torch.testing.assert_close(dec["freq_hz"], dec_vec["freq_hz"])
@@ -228,6 +290,9 @@ class TestModel(unittest.TestCase):
         self.assertTrue(torch.isfinite(loss))
         self.assertEqual(parts["rate"], 0.0)
         self.assertEqual(parts["encoding"], 0.0)
+        self.assertEqual(parts["standard"], 0.0)
+        self.assertEqual(parts["minor_tone"], 0.0)
+        self.assertEqual(parts["rate_cont"], 0.0)
         # Masque de codage present mais lot sans TM : perte nulle.
         target["encoding"] = torch.zeros(2)
         target["encoding_mask"] = torch.zeros(2)
@@ -249,6 +314,14 @@ class TestModel(unittest.TestCase):
             "snr_db": np.full(n, 15.0),
             "rate_prob": np.full((n, len(torch_ds.symbol_rates)), 1.0 / len(torch_ds.symbol_rates)),
             "rate_class": np.zeros(n, dtype=np.int64),
+            "encoding_prob": np.full(n, 0.5),
+            "encoding_class": np.zeros(n, dtype=np.int64),
+            "standard_prob": np.full((n, len(STANDARDS)), 0.5),
+            "standard_class": np.zeros(n, dtype=np.int64),
+            "minor_tone_prob": np.full((n, 3), 1.0 / 3.0),
+            "minor_tone_class": np.zeros(n, dtype=np.int64),
+            "rate_hz_cont": np.full(n, 8000.0),
+            "rate_cont_norm": np.full(n, 0.5),
         }
         met = evaluate_predictions(pred, labels, cfg.fs, tuple(torch_ds.symbol_rates))
         self.assertEqual(met["n"], n)
@@ -258,6 +331,16 @@ class TestModel(unittest.TestCase):
         self.assertIn("encoding", met)
         self.assertEqual(met["encoding"]["labels"], ["NRZ", "SP"])
         self.assertIn("encoding_correct", met["joint"])
+        self.assertIn("standard", met)
+        self.assertEqual(met["standard"]["labels"], list(STANDARDS))
+        self.assertIn("minor_tone", met)
+        self.assertEqual(met["minor_tone"]["labels"], ["3968", "283.45", "35.4"])
+        self.assertIn("rate_cont", met)
+        self.assertIn("within_10pct", met["rate_cont"])
+        self.assertIn("ESA", met["rate_cont"])
+        self.assertIn("Intelsat", met["rate_cont"])
+        self.assertIn("ESA", met["per_standard"])
+        self.assertIn("Intelsat", met["per_standard"])
 
 
 class TestInference(unittest.TestCase):
@@ -268,10 +351,18 @@ class TestInference(unittest.TestCase):
         model = TCRNet(n_bins=cfg.n_fft)
         model.eval()
         checkpoint = {
-            "norm": {"mean": -60.0, "std": 7.0},
+            "norm": {
+                "mean": -60.0,
+                "std": 7.0,
+                "video_mean": -70.0,
+                "video_std": 10.0,
+            },
             "n_fft": cfg.n_fft,
             "fs": cfg.fs,
             "symbol_rates": tuple(cfg.symbol_rates),
+            "has_encoding": True,
+            "has_video": True,
+            "has_extended": True,
         }
         rng = np.random.default_rng(0)
         params = sample_params(rng, cfg, force_case="carrier")
@@ -291,6 +382,7 @@ class TestInference(unittest.TestCase):
             device="cpu",
             file_label="<test>",
             model_bundle=(model, checkpoint),
+            two_bl_hz=100.0,
         )
         self.assertEqual(len(spectrum_db), cfg.n_fft)
         self.assertEqual(len(freqs), cfg.n_fft)
@@ -307,12 +399,36 @@ class TestInference(unittest.TestCase):
             "tm_symbol_rate",
             "tm_encoding",
             "tm_sp_prob",
+            "tm_encoding_probs",
+            "codage_tm",
             "frequence_ton_mineur_hz",
+            "standard",
+            "standard_label",
+            "standard_probs",
+            "tm_symbol_rate_cont_hz",
+            "minor_tone_class",
+            "minor_tone_class_label",
+            "minor_tone_class_probs",
+            "pll_2bl_hz",
+            "debit_symbole_tm_continu_hz",
+            "norme",
+            "bande_boucle_2bl_hz",
         ):
             self.assertIn(key, result)
-        self.assertIn(result["tm_symbol_rate"], cfg.symbol_rates)
+        self.assertIn(result["standard"], STANDARDS)
+        self.assertGreater(result["tm_symbol_rate"], 0)
+        if result["standard"] == "Intelsat":
+            self.assertEqual(
+                result["tm_symbol_rate"], int(round(result["tm_symbol_rate_cont_hz"]))
+            )
+        else:
+            self.assertIn(result["tm_symbol_rate"], cfg.symbol_rates)
         self.assertIn(result["tm_encoding"], ("NRZ", "SP"))
         self.assertTrue(0.0 <= result["tm_sp_prob"] <= 1.0)
+        self.assertEqual(result["pll_2bl_hz"], 100.0)
+        self.assertEqual(result["codage_tm"], result["tm_encoding"])
+        self.assertIn(result["minor_tone_class"], (0, 1, 2))
+        self.assertIsNotNone(result["minor_tone_class_label"])
 
     def test_gui_helpers(self) -> None:
         try:
@@ -335,6 +451,23 @@ class TestInference(unittest.TestCase):
         self.assertTrue(params1["tm_present"])
         self.assertTrue(params1["major_present"])
         self.assertFalse(params1["minor_present"])
+        self.assertIn(params1["standard"], STANDARDS)
+
+        # Simulation Intelsat/COMSAT forcee.
+        iq_i, desc_i, params_i, seed_i = tcr_gui.simulate_iq(
+            case="tm+major+minor", seed=123, n_avg=16, standard="Intelsat"
+        )
+        self.assertEqual(params_i["standard"], "Intelsat")
+        self.assertAlmostEqual(params_i["major_freq_rel_hz"], INTELSAT_MAJOR_HZ, places=6)
+        self.assertIn(params_i["minor_freq_rel_hz"], INTELSAT_MINOR_TONES_HZ)
+        self.assertGreaterEqual(params_i["tm_subcarrier_rel_hz"], 60_000.0)
+        self.assertLessEqual(params_i["tm_subcarrier_rel_hz"], 80_000.0)
+        self.assertEqual(len(iq_i), 16 * desc_i["n_fft"])
+        blocks_i = tcr_gui.truth_blocks(
+            params_i, seed_i, 16, desc_i["fs_hz"], desc_i["n_fft"]
+        )
+        truth_i = "\n".join(line for line, _ in blocks_i)
+        self.assertIn("Intelsat/COMSAT", truth_i)
 
         blocks = tcr_gui.truth_blocks(params2, seed2, 16, desc1["fs_hz"], desc1["n_fft"])
         truth_txt = "\n".join(line for line, _ in blocks)
@@ -466,6 +599,8 @@ class TestPll(unittest.TestCase):
         rng = np.random.default_rng(12)
         params = sample_params(rng, cfg, force_case="carrier")
         params["snr_db"] = 25.0
+        # Phase initiale non nulle pour que le transitoire soit mesurable.
+        params["carrier_phase_rad"] = 1.7
         fs = 800_000.0
         iq = synthesize(params, cfg, 32 * cfg.n_fft, rng, fs=fs)
         f_net = params["carrier_offset_hz"] + 45.0
@@ -482,9 +617,11 @@ class TestPll(unittest.TestCase):
     def test_pll_downconvert_video_spectrum(self) -> None:
         from tcr_pll import compute_video_spectrum
 
-        cfg = SimConfig(fixed_n_avg=32)
+        cfg = SimConfig(fixed_n_avg=32, standards=("ESA",))
         rng = np.random.default_rng(11)
-        params = sample_params(rng, cfg, force_case="tm+major+minor")
+        params = sample_params(
+            rng, cfg, force_case="tm+major+minor", force_standard="ESA"
+        )
         params["snr_db"] = 25.0
         # Le test du PLL cible le lobe TM de reference NRZ-L.
         params["tm_encoding"] = "NRZ-L"
@@ -516,6 +653,97 @@ class TestPll(unittest.TestCase):
         self.assertTrue(lobe.any() and baseline.any())
         self.assertGreater(
             float(np.max(psd[lobe])), float(np.median(psd[baseline])) + 10.0
+        )
+
+
+    def test_two_bl_mapping_and_attenuation(self) -> None:
+        from tcr_pll import (
+            PLL_DEFAULT_TWO_BL_HZ,
+            PLL_TWO_BL_CHOICES_HZ,
+            loop_attenuation_at_frequency,
+            natural_to_two_bl_hz,
+            two_bl_to_natural_hz,
+        )
+
+        self.assertEqual(
+            tuple(PLL_TWO_BL_CHOICES_HZ), (10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0)
+        )
+        self.assertEqual(PLL_DEFAULT_TWO_BL_HZ, 100.0)
+        for two_bl in PLL_TWO_BL_CHOICES_HZ:
+            fn = two_bl_to_natural_hz(two_bl)
+            self.assertAlmostEqual(natural_to_two_bl_hz(fn), two_bl, places=6)
+        self.assertAlmostEqual(two_bl_to_natural_hz(100.0), 15.0056, places=3)
+        # 2BL = 100 Hz preserve tous les tons mineurs Intelsat.
+        for f_hz in (35.4, 283.45, 3968.0):
+            self.assertGreater(loop_attenuation_at_frequency(f_hz, 100.0), 0.95)
+        # 2BL = 3000 Hz absorbe le ton a 35.4 Hz mais preserve 3968 Hz.
+        self.assertLess(loop_attenuation_at_frequency(35.4, 3000.0), 0.05)
+        self.assertGreater(loop_attenuation_at_frequency(3968.0, 3000.0), 0.95)
+        # La poursuite du residu de porteuse s'ameliore avec 2BL.
+        self.assertLess(
+            loop_attenuation_at_frequency(10.0, 3000.0),
+            loop_attenuation_at_frequency(10.0, 100.0),
+        )
+
+    def test_pll_downconvert_two_bl_info(self) -> None:
+        from tcr_pll import pll_downconvert, two_bl_to_natural_hz
+
+        fs = 800_000.0
+        n = 4096
+        t = np.arange(n, dtype=np.float64) / fs
+        iq = np.exp(1j * (2.0 * math.pi * 1234.0 * t + 0.3))
+        bb, info = pll_downconvert(
+            iq, fs, 1234.0, phi_init_rad=0.3, two_bl_hz=100.0
+        )
+        self.assertAlmostEqual(info["two_bl_hz"], 100.0, places=3)
+        self.assertAlmostEqual(info["loop_hz"], two_bl_to_natural_hz(100.0), places=6)
+        self.assertLess(float(np.max(np.abs(np.angle(bb)))), 1e-2)
+
+    def test_intelsat_minor_tone_resolved_in_video(self) -> None:
+        from tcr_features import log_frequency_grid
+        from tcr_pll import compute_video_feature
+
+        cfg = SimConfig(fixed_n_avg=64, fs=1_000_000.0, standards=("Intelsat",))
+        rng = np.random.default_rng(42)
+        params = sample_params(
+            rng,
+            cfg,
+            force_case="tm+major+minor",
+            force_standard="Intelsat",
+            force_minor_tone_class=2,
+        )
+        params["snr_db"] = 25.0
+        params["tm_encoding"] = "NRZ-L"
+        params["tm_sp"] = 0
+        params["tm_symbol_rate"] = 4096.0
+        params["carrier_offset_hz"] = 12_345.0
+        params["major_freq_hz"] = (
+            params["carrier_offset_hz"] + params["major_freq_rel_hz"]
+        )
+        params["minor_freq_hz"] = (
+            params["carrier_offset_hz"] + params["minor_freq_rel_hz"]
+        )
+        params["tm_subcarrier_hz"] = (
+            params["carrier_offset_hz"] + params["tm_subcarrier_rel_hz"]
+        )
+        iq = synthesize(params, cfg, 64 * cfg.n_fft, rng, fs=cfg.fs)
+        grid = log_frequency_grid()
+        low = (grid >= 20.0) & (grid <= 60.0)
+
+        vid_100, info_100 = compute_video_feature(
+            iq, cfg.fs, params["carrier_offset_hz"], two_bl_hz=100.0
+        )
+        vid_3000, _ = compute_video_feature(
+            iq, cfg.fs, params["carrier_offset_hz"], two_bl_hz=3000.0
+        )
+        self.assertAlmostEqual(info_100["pll"]["two_bl_hz"], 100.0, places=3)
+        peak_f_100 = float(grid[low][int(np.argmax(vid_100[low]))])
+        self.assertLess(abs(peak_f_100 - 35.4), 10.0)
+        base = float(np.median(vid_100[(grid >= 100.0) & (grid <= 200.0)]))
+        self.assertGreater(float(np.max(vid_100[low])) - base, 25.0)
+        # Avec 2BL=3000 Hz, le ton a 35.4 Hz est fortement absorbe.
+        self.assertGreater(
+            float(np.max(vid_100[low])) - float(np.max(vid_3000[low])), 15.0
         )
 
 

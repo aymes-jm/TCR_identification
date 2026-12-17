@@ -25,7 +25,7 @@ def main() -> int:
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--test-seed", type=int, default=2027)
     p.add_argument("--epochs", type=int, default=200)
-    p.add_argument("--patience", type=int, default=40)
+    p.add_argument("--patience", type=int, default=60)
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--p-noise", type=float, default=0.10)
     p.add_argument("--fs-min", type=float, default=500_000.0, help="Fs min par signal (Hz)")

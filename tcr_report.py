@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from tcr_nn import COMPONENTS, INDEX_NAMES, FREQ_KEYS, REL_FREQ_KEYS
+from tcr_sim import INTELSAT_MINOR_LABELS, INTELSAT_MINOR_TONES_HZ, STANDARD_LABELS, STANDARDS
 
 plt.rcParams.update(
     {
@@ -352,6 +353,127 @@ def plot_error_vs_snr(metrics: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
+def plot_standard_confusion(metrics: dict[str, Any], out_path: Path) -> None:
+    std = metrics.get("standard", {})
+    cm = np.asarray(std.get("confusion", []), dtype=float)
+    labels = std.get("labels", [])
+    if cm.size == 0:
+        return
+    fig, ax = plt.subplots(figsize=(5.0, 4.4))
+    im = ax.imshow(cm, cmap="Blues")
+    vmax = float(cm.max()) if cm.size else 1.0
+    for (i, j), v in np.ndenumerate(cm):
+        ax.text(j, i, f"{int(v)}", ha="center", va="center",
+                color="white" if vmax > 0 and v > vmax * 0.6 else "black")
+    ax.set_xticks(range(len(labels)), [STANDARD_LABELS.get(x, str(x)) for x in labels],
+                  rotation=15)
+    ax.set_yticks(range(len(labels)), [STANDARD_LABELS.get(x, str(x)) for x in labels])
+    ax.set_xlabel("Norme predite")
+    ax.set_ylabel("Norme reelle")
+    ax.set_title(
+        f"Norme (ESA/ECSS vs Intelsat/COMSAT)  accuracy={_fmt(std.get('accuracy'), 3)}  "
+        f"n={std.get('n', 0)}"
+    )
+    ax.grid(False)
+    fig.colorbar(im, ax=ax)
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
+def plot_minor_tone_confusion(metrics: dict[str, Any], out_path: Path) -> None:
+    mt = metrics.get("minor_tone", {})
+    cm = np.asarray(mt.get("confusion", []), dtype=float)
+    labels = mt.get("labels", [])
+    if cm.size == 0:
+        return
+    fig, ax = plt.subplots(figsize=(5.6, 4.8))
+    im = ax.imshow(cm, cmap="Purples")
+    vmax = float(cm.max()) if cm.size else 1.0
+    for (i, j), v in np.ndenumerate(cm):
+        ax.text(j, i, f"{int(v)}", ha="center", va="center",
+                color="white" if vmax > 0 and v > vmax * 0.6 else "black")
+    ax.set_xticks(range(len(labels)), [f"{x} Hz" for x in labels])
+    ax.set_yticks(range(len(labels)), [f"{x} Hz" for x in labels])
+    ax.set_xlabel("Classe predite")
+    ax.set_ylabel("Classe reelle")
+    ax.set_title(
+        f"Ton mineur Intelsat  accuracy={_fmt(mt.get('accuracy'), 3)}  "
+        f"n={mt.get('n', 0)}"
+    )
+    ax.grid(False)
+    fig.colorbar(im, ax=ax)
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
+def plot_rate_continuous(
+    pred: dict[str, np.ndarray],
+    raw: dict[str, np.ndarray],
+    out_path: Path,
+) -> None:
+    if "rate_hz_cont" not in pred:
+        return
+    true_rate = np.asarray(raw["tm_symbol_rate"], dtype=np.float64)
+    tm = np.asarray(raw["tm_present"], dtype=bool)
+    mask = tm & np.isfinite(true_rate) & (true_rate > 0)
+    if not mask.any():
+        return
+    std = np.asarray(raw.get("standard", np.full(len(true_rate), "ESA"))).astype(str)
+    fs = np.asarray(raw.get("fs_hz", np.ones(len(true_rate))), dtype=np.float64)
+    fig, ax = plt.subplots(figsize=(6.4, 5.4))
+    for name, color, marker in (("ESA", "C0", "o"), ("Intelsat", "C3", "s")):
+        m = mask & (std == name)
+        if m.any():
+            ax.loglog(true_rate[m], pred["rate_hz_cont"][m], marker, color=color,
+                      ms=4, alpha=0.75, label=f"{STANDARD_LABELS.get(name, name)} (n={int(m.sum())})")
+    lo = max(300.0, float(np.min(true_rate[mask])) * 0.8)
+    hi = min(60_000.0, float(np.max(true_rate[mask])) * 1.25)
+    ax.loglog([lo, hi], [lo, hi], "k--", lw=1.0, label="ideale")
+    ax.set_xlabel("Debit symbole reel (bauds)")
+    ax.set_ylabel("Debit symbole estime continu (bauds)")
+    ax.set_title("Debit TM continu : estime vs vrai")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
+def plot_video_spectra_examples(dataset: dict[str, Any], out_path: Path) -> None:
+    video = dataset.get("video_spectra")
+    if video is None or "video_freqs_hz" not in dataset:
+        return
+    freqs = np.asarray(dataset["video_freqs_hz"], dtype=np.float64)
+    labels = dataset["labels"]
+    cases = np.asarray(labels["case"])
+    stds = np.asarray(labels.get("standard", np.full(len(cases), "ESA"))).astype(str)
+    fig, axes = plt.subplots(2, 1, figsize=(11.0, 7.2), sharex=True)
+    for ax, std_name in zip(axes, ("ESA", "Intelsat")):
+        idx = np.where((cases == "tm+major+minor") & (stds == std_name))[0]
+        if len(idx) == 0:
+            ax.set_visible(False)
+            continue
+        i = int(idx[0])
+        ax.semilogx(freqs, video[i], lw=0.9, color="C0")
+        if labels["tm_present"][i]:
+            ax.axvline(float(labels["tm_subcarrier_rel_hz"][i]), color="C1",
+                       ls=":", lw=1.2, label="sous-porteuse TM")
+        if labels["major_present"][i]:
+            ax.axvline(float(labels["major_freq_rel_hz"][i]), color="C2",
+                       ls="-.", lw=1.2, label="ton majeur")
+        if labels["minor_present"][i]:
+            ax.axvline(float(labels["minor_freq_rel_hz"][i]), color="C3",
+                       ls="--", lw=1.2, label="ton mineur")
+        ax.set_title(f"Spectre video (phase PM demodulee) - {STANDARD_LABELS.get(std_name, std_name)}")
+        ax.set_ylabel("Densite spectrale (dB/Hz)")
+        ax.legend(fontsize=7, loc="upper left")
+    axes[-1].set_xlabel("Frequence video (Hz, echelle log)")
+    fig.tight_layout()
+    fig.savefig(out_path)
+    plt.close(fig)
+
+
 # ---------------------------------------------------------------------------
 # Rapport
 # ---------------------------------------------------------------------------
@@ -370,26 +492,35 @@ def write_report(
 
     lines.append("## 1. Objectif et modele de signal\n")
     lines.append(
-        "Le signal simule est un signal PM complexe en bande de base compose de la "
-        "telemesure TM sur sous-porteuse (65.536 kHz nominal), du ton majeur "
-        "(100 kHz) et du ton mineur (20 kHz), avec un offset de porteuse dans "
-        "[-50, +50] kHz. La telemetrie est encodee aleatoirement en NRZ-L, NRZ-M "
-        "ou SP-L (split-phase / Manchester), avec une probabilite globale de 50 % "
-        "pour la classe SP ; le reseau estime le type de codage binaire NRZ ou SP. "
-        "Les frequences des sous-porteuses sont entachees d'une erreur uniforme de "
-        "+/-10 %, les phases sont aleatoires, les indices de modulation sont tires "
-        "dans les plages de la specification et le SNR dans [5, 30] dB (rapporte a "
-        "la bande de numerisation).\n"
+        "Deux normes de signalisations sont simulees : ESA/ECSS (sous-porteuse TM "
+        "65.536 kHz nominal, ton majeur 100 kHz, ton mineur 20 kHz, erreurs de "
+        "frequence +/-10 %, debits TM discrets 2048 a 32768 bauds) et "
+        "Intelsat/COMSAT (ton majeur exactement 1 MHz/36 = 27.777 kHz, tons mineurs "
+        "3968 Hz, 283.45 Hz ou 35.4 Hz, sous-porteuse TM dans 50-80 kHz, debit TM "
+        "log-uniforme de 500 bauds a Rs_max). Pour Intelsat, Rs_max est borne pour que "
+        "le lobe principal de la modulation (environ +/-Rs en NRZ, +/-2*Rs en SP-L) "
+        "ne recouvre pas le ton majeur. La telemetrie est encodee aleatoirement en "
+        "NRZ-L, NRZ-M ou SP-L (split-phase / Manchester), avec une probabilite globale "
+        "de 50 % pour la classe SP ; le reseau estime le type de codage binaire NRZ "
+        "ou SP. Un offset de porteuse dans [-50, +50] kHz, des phases aleatoires et un "
+        "SNR dans [5, 30] dB (rapporte a la bande de numerisation) sont tires.\n"
     )
     lines.append(
-        "Le detecteur est un CNN 1D a deux branches : une branche locale dilatee a "
+        "Le detecteur est un CNN 1D a deux branches RF : une branche locale dilatee a "
         "resolution complete qui produit des cartes de chaleur de frequence "
         "(soft-argmax), et une branche globale qui produit les probabilites de "
-        "presence, les indices de modulation, le debit symbole (classification), "
-        "le type de codage TM (NRZ vs SP / Manchester) et le SNR. L'entree est le "
-        "spectre moyen en dB (2048 points) auquel sont "
-        "adjoints un canal de position frequentielle et, pour la branche globale, "
-        "des statistiques de niveau (moyenne, ecart-type, quantiles 5 a 90 %).\n"
+        "presence, les indices de modulation, le SNR, la norme, le codage TM "
+        "(NRZ vs SP / Manchester), le debit discret ESA et le debit continu "
+        "(regression log-frequence). Le spectre RF moyen (2048 points) ne resout pas "
+        "les tons mineurs Intelsat a 283.45 Hz ni 35.4 Hz (pas de 244-488 Hz a "
+        "500 kHz-1 MHz) : un spectre video haute resolution est donc calcule apres "
+        "demodulation PM par PLL (grille hybride log/lineaire 2048 points de 10 Hz "
+        "a 120 kHz) et "
+        "injecte dans une branche video dediee, qui alimente notamment la "
+        "classification du ton mineur Intelsat. La grille video est hybride (2048 "
+        "points : 1024 points logarithmiques de 10 Hz a 30 kHz pour les tons "
+        "mineurs, puis 1024 points lineaires de 30 a 120 kHz, pas d'environ "
+        "88 Hz, pour le lobe TM et l'estimation du debit continu).\n"
     )
 
     lines.append("## 2. Jeux de donnees\n")
@@ -411,6 +542,26 @@ def write_report(
             _table(
                 ["Cas", "Nombre"],
                 [[k, v] for k, v in sorted(counts.items())],
+            )
+        )
+        lines.append("")
+    std_counts = dataset_info.get("standard_counts", {})
+    if std_counts:
+        lines.append("Repartition des normes (jeu d'entrainement) :\n")
+        lines.append(
+            _table(
+                ["Norme", "Nombre"],
+                [[STANDARD_LABELS.get(k, k), v] for k, v in sorted(std_counts.items())],
+            )
+        )
+        lines.append("")
+    mt_counts = dataset_info.get("minor_tone_counts", {})
+    if mt_counts:
+        lines.append("Repartition des classes de ton mineur Intelsat (jeu d'entrainement) :\n")
+        lines.append(
+            _table(
+                ["Classe (Hz)", "Nombre"],
+                [[str(k), v] for k, v in sorted(mt_counts.items())],
             )
         )
         lines.append("")
@@ -511,6 +662,7 @@ def write_report(
                     _fmt(ms["index"]["minor"]["all"]["mae"], 3),
                     _fmt(ms["snr"]["mae"], 2),
                     _fmt(ms["rate"].get("accuracy"), 3),
+                    _fmt(ms.get("rate_cont", {}).get("within_10pct"), 3),
                 ]
             )
         lines.append(
@@ -527,7 +679,8 @@ def write_report(
                     "MAE indice majeur (rad)",
                     "MAE indice mineur (rad)",
                     "MAE SNR (dB)",
-                    "Exactitude debit",
+                    "Exactitude debit ESA",
+                    "Debit continu <10 %",
                 ],
                 rows,
             )
@@ -607,9 +760,90 @@ def write_report(
         lines.append("### Debit symbole TM\n")
         rate = met.get("rate", {})
         lines.append(
-            f"Exactitude : **{_fmt(rate.get('accuracy'), 3)}** sur n={rate.get('n', 0)} signaux avec TM.\n"
+            f"Classification discrete ESA/ECSS (5 classes) : exactitude "
+            f"**{_fmt(rate.get('accuracy'), 3)}** sur n={rate.get('n', 0)} signaux avec TM.\n"
         )
+        rc = met.get("rate_cont", {})
+        lines.append(
+            f"Estimation continue (regression log-frequence, ESA et Intelsat) : "
+            f"erreur relative mediane {_fmt(rc.get('relative', {}).get('median_abs'), 3)}, "
+            f"MAE log10 {_fmt(rc.get('log10', {}).get('mae'), 3)}, "
+            f"taux a moins de 10 % : **{_fmt(rc.get('within_10pct'), 3)}** "
+            f"(n={rc.get('n', 0)}).\n"
+        )
+        rc_rows = []
+        for name in ("ESA", "Intelsat"):
+            item = rc.get(name, {})
+            rc_rows.append(
+                [
+                    STANDARD_LABELS.get(name, name),
+                    item.get("n", 0),
+                    _fmt(item.get("mae_log10"), 3),
+                    _fmt(item.get("within_10pct"), 3),
+                ]
+            )
+        lines.append(
+            _table(
+                ["Norme", "n", "MAE log10(Rs)", "Debit continu <10 %"],
+                rc_rows,
+            )
+        )
+        lines.append("")
         lines.append("![Matrice de confusion du debit](figures/fig_rate_confusion.png)\n")
+        lines.append("![Debit continu](figures/fig_rate_cont.png)\n")
+
+        lines.append("### Norme (ESA/ECSS vs Intelsat/COMSAT)\n")
+        std = met.get("standard", {})
+        lines.append(
+            f"Exactitude : **{_fmt(std.get('accuracy'), 3)}** sur n={std.get('n', 0)} "
+            "signaux avec porteuse et au moins un ton majeur ou mineur (la norme "
+            "n'est pas identifiable sur une porteuse pure ou une TM seule).\n"
+        )
+        cm_std = std.get("confusion", [])
+        if len(cm_std) == 2:
+            lines.append(
+                _table(
+                    ["Norme reelle \\ predite", "ESA/ECSS", "Intelsat/COMSAT"],
+                    [
+                        ["ESA/ECSS", cm_std[0][0], cm_std[0][1]],
+                        ["Intelsat/COMSAT", cm_std[1][0], cm_std[1][1]],
+                    ],
+                )
+            )
+            lines.append("")
+        lines.append("![Matrice de confusion de la norme](figures/fig_standard_confusion.png)\n")
+
+        lines.append("### Ton mineur Intelsat (3968 / 283.45 / 35.4 Hz)\n")
+        mt = met.get("minor_tone", {})
+        lines.append(
+            f"Exactitude de la classe : **{_fmt(mt.get('accuracy'), 3)}** sur "
+            f"n={mt.get('n', 0)} signaux Intelsat avec ton mineur.\n"
+        )
+        cm_mt = mt.get("confusion", [])
+        if len(cm_mt) == 3:
+            labels_mt = [str(x) for x in mt.get("labels", INTELSAT_MINOR_LABELS)]
+            lines.append(
+                _table(
+                    ["Classe reelle \\ predite"] + [f"{x} Hz" for x in labels_mt],
+                    [
+                        [f"{labels_mt[i]} Hz"] + [cm_mt[i][j] for j in range(3)]
+                        for i in range(3)
+                    ],
+                )
+            )
+            lines.append("")
+        per_mt_rows = []
+        for lab in INTELSAT_MINOR_LABELS:
+            item = mt.get("per_class", {}).get(str(lab))
+            if item is not None:
+                per_mt_rows.append(
+                    [f"{lab} Hz", item["n"], _fmt(item["recall"], 3)]
+                )
+        if per_mt_rows:
+            lines.append(_table(["Classe", "n", "Rappel"], per_mt_rows))
+            lines.append("")
+        lines.append("![Matrice de confusion du ton mineur](figures/fig_minor_tone_confusion.png)\n")
+        lines.append("![Spectres video ESA et Intelsat](figures/fig_video_examples.png)\n")
 
         lines.append("### Codage TM (NRZ / SP)\n")
         enc = met.get("encoding", {})
@@ -665,6 +899,9 @@ def write_report(
                     ["Codage TM correct (si TM presente)", _fmt(joint.get("encoding_correct"), 3)],
                     ["Presence + debit TM corrects", _fmt(joint["all_presence_and_rate_correct"], 3)],
                     ["Presence + debit + codage corrects", _fmt(joint.get("all_presence_rate_encoding_correct"), 3)],
+                    ["Norme correcte (si porteuse)", _fmt(joint.get("standard_correct"), 3)],
+                    ["Classe ton mineur Intelsat correcte", _fmt(joint.get("minor_tone_correct"), 3)],
+                    ["Presence + debit + codage + norme corrects", _fmt(joint.get("all_presence_rate_encoding_standard_correct"), 3)],
                     ["Frequences a moins de 1 kHz", _fmt(joint.get("frequency_under_1khz"), 3)],
                     ["Indices a moins de 0.1 rad", _fmt(joint.get("index_under_0p1rad"), 3)],
                     ["SNR a moins de 1 dB", _fmt(joint.get("snr_under_1db"), 3)],
@@ -691,13 +928,42 @@ def write_report(
                     _fmt(item["index_mae_rad"].get("tm", math.nan), 3),
                     _fmt(item["snr_mae_db"], 2),
                     _fmt(item["rate_accuracy"], 3),
+                    _fmt(item.get("rate_cont_within_10pct"), 3),
                     _fmt(item.get("encoding_accuracy"), 3),
+                    _fmt(item.get("standard_accuracy"), 3),
                 ]
             )
         lines.append(
             _table(
-                ["Cas", "n", "Presence", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE indice TM (rad)", "MAE SNR (dB)", "Debit", "Codage"],
+                ["Cas", "n", "Presence", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE indice TM (rad)", "MAE SNR (dB)", "Debit ESA", "Debit continu", "Codage", "Norme"],
                 rows,
+            )
+        )
+        lines.append("")
+
+        lines.append("### Detail par norme (test)\n")
+        std_rows = []
+        for name, item in met.get("per_standard", {}).items():
+            std_rows.append(
+                [
+                    STANDARD_LABELS.get(name, name),
+                    item.get("n", 0),
+                    _fmt(item.get("presence_correct"), 3),
+                    _fmt(item.get("frequency_mae_hz", {}).get("tm"), 1),
+                    _fmt(item.get("frequency_mae_hz", {}).get("major"), 1),
+                    _fmt(item.get("frequency_mae_hz", {}).get("minor"), 1),
+                    _fmt(item.get("snr_mae_db"), 2),
+                    _fmt(item.get("rate_accuracy"), 3),
+                    _fmt(item.get("rate_cont_within_10pct"), 3),
+                    _fmt(item.get("rate_cont_mae_log10"), 3),
+                    _fmt(item.get("encoding_accuracy"), 3),
+                    _fmt(item.get("minor_tone_accuracy"), 3),
+                ]
+            )
+        lines.append(
+            _table(
+                ["Norme", "n", "Presence", "MAE TM (Hz)", "MAE majeur (Hz)", "MAE mineur (Hz)", "MAE SNR (dB)", "Debit ESA", "Debit continu <10 %", "MAE log10(Rs)", "Codage", "Ton mineur"],
+                std_rows,
             )
         )
         lines.append("")
@@ -726,7 +992,35 @@ def write_report(
         )
         lines.append("")
 
-    lines.append("## 9. Figures\n")
+    lines.append("## 9. Reglage de la bande de boucle PLL (2BL)\n")
+    try:
+        from tcr_pll_study import pll_bandwidth_markdown
+        from tcr_pll import PLL_DEFAULT_TWO_BL_HZ, PLL_TWO_BL_CHOICES_HZ
+
+        lines.append(
+            "La PLL du second ordre (amortissement zeta = 0.707) utilise la "
+            "convention 2*B_L = 2*pi*f_n*(zeta + 1/(4*zeta)), soit 2BL = 6.664*f_n. "
+            "Le gain du residu de phase |1 - H(f)| indique si un ton reste present "
+            "dans le spectre video : proche de 1 il est intact, proche de 0 il est "
+            "absorbe par la boucle. Le tableau ci-dessous etudie les valeurs proposees "
+            "2BL = 10, 30, 100, 300, 1000 et 3000 Hz pour les tons mineurs Intelsat "
+            "et un residu de porteuse a 10 Hz.\n"
+        )
+        lines.append(pll_bandwidth_markdown())
+        lines.append("")
+        lines.append(
+            f"Le reglage retenu par defaut est **2BL = {PLL_DEFAULT_TWO_BL_HZ:.0f} Hz** "
+            f"(f_n = {PLL_DEFAULT_TWO_BL_HZ/6.664:.2f} Hz) : il conserve le ton mineur "
+            "de 35.4 Hz (gain 0.984) ainsi que 283.45 Hz et 3968 Hz, tout en offrant "
+            "une poursuite suffisante du reliquat de porteuse (residu a 10 Hz reduit "
+            "d'environ 60 %). Les valeurs 300 Hz et plus attenuent deja fortement le ton "
+            "35.4 Hz, et 1000-3000 Hz l'absorbent presque completement.\n"
+        )
+        lines.append("![Etude du reglage 2BL](figures/fig_pll_2bl_study.png)\n")
+    except Exception as exc:
+        lines.append(f"*(Etude 2BL indisponible : {exc})*\n")
+
+    lines.append("## 10. Figures\n")
     figs = [
         ("fig_spectra_examples.png", "Exemples de spectres simules (un cas par panneau)."),
         ("fig_frequency_abs.png", "Frequences absolues : estimees vs vraies (test)."),
@@ -736,6 +1030,11 @@ def write_report(
         ("fig_error_hist.png", "Histogrammes des erreurs de frequence (test)."),
         ("fig_error_vs_snr.png", "Erreurs d'estimation en fonction du SNR (test)."),
         ("fig_encoding_confusion.png", "Matrice de confusion du codage TM NRZ / SP (test)."),
+        ("fig_standard_confusion.png", "Matrice de confusion de la norme ESA/ECSS vs Intelsat/COMSAT (test)."),
+        ("fig_minor_tone_confusion.png", "Matrice de confusion de la classe de ton mineur Intelsat (test)."),
+        ("fig_rate_cont.png", "Debit TM continu estime vs vrai (ESA et Intelsat, test)."),
+        ("fig_video_examples.png", "Exemples de spectres video demodules (ESA et Intelsat)."),
+        ("fig_pll_2bl_study.png", "Etude du compromis de bande de boucle PLL 2BL."),
     ]
     for fname, caption in figs:
         if (out_dir / "figures" / fname).exists():
@@ -745,7 +1044,7 @@ def write_report(
     views_dir = out_dir / "test_views"
     if (views_dir / "index.html").exists():
         n_test_views = (metrics_by_split.get("test") or {}).get("n", 0)
-        lines.append("## 10. Vues spectrales par test (entree exacte du reseau)\n")
+        lines.append("## 11. Vues spectrales par test (entree exacte du reseau)\n")
         lines.append(
             "Pour chaque signal du jeu de test, une figure montre la vue exacte injectee "
             "au reseau : le canal 0 est le spectre en dB/Hz ramene a Fs=1 MHz "
@@ -766,7 +1065,7 @@ def write_report(
         )
         lines.append("")
 
-    lines.append("## 11. Limites et discussion\n")
+    lines.append("## 12. Limites et discussion\n")
     lines.append(
         "- L'ambiguite cote positif/negatif des raies symetriques d'une modulation PM "
         "est levee par convention (la composante utile est la copie a frequence la plus "
@@ -777,6 +1076,16 @@ def write_report(
         "afin que la sortie 'presence de la porteuse' ait un sens ; ce cas n'est pas "
         "liste explicitement dans la specification mais correspond a une acquisition "
         "sans signal.\n"
+        "- Le spectre RF 2048 points a une resolution de 244-488 Hz (Fs=500 kHz-1 MHz) : "
+        "il ne peut pas separer 283.45 Hz et 35.4 Hz. Ces tons Intelsat sont donc "
+        "classes a partir du spectre video hybride log/lineaire (resolution 15-30 Hz "
+        "selon la duree), apres PLL et demodulation PM. Le plancher du spectre video "
+        "depend de la bande de boucle 2BL ; le reglage recommande est 2BL = 100 Hz, "
+        "qui preserve les tons jusqu'a 35.4 Hz tout en suivant le reliquat de "
+        "porteuse. Le debit continu Intelsat est log-uniforme de 500 bauds a Rs_max : "
+        "a 500 bauds, le lobe TM ne couvre que quelques canaux de la FFT 2048 points, "
+        "ce qui explique un taux a moins de 10 % plus faible cote Intelsat qu'en "
+        "ESA/ECSS.\n"
     )
     met_test = metrics_by_split.get("test")
     if met_test is not None:
@@ -786,11 +1095,14 @@ def write_report(
         )
         joint = met_test["joint"]
         rate = met_test.get("rate", {})
+        rc_test = met_test.get("rate_cont", {})
         lines.append(
             f"- Sur le jeu de test ({n_test} signaux, {4 * n_test} decisions de presence), "
-            f"{n_pres_err} decision(s) de presence sont erronees ; le debit TM est correct "
-            f"dans {_fmt(rate.get('accuracy'), 3)} des cas avec TM "
-            f"(n={rate.get('n', 0)}) et le codage NRZ/SP dans "
+            f"{n_pres_err} decision(s) de presence sont erronees ; le debit discret ESA "
+            f"est correct dans {_fmt(rate.get('accuracy'), 3)} des cas ESA avec TM "
+            f"(n={rate.get('n', 0)}), le debit continu est a moins de 10 % dans "
+            f"{_fmt(rc_test.get('within_10pct'), 3)} des cas avec TM "
+            f"(n={rc_test.get('n', 0)}) et le codage NRZ/SP dans "
             f"{_fmt(met_test.get('encoding', {}).get('accuracy'), 3)} des cas.\n"
         )
         lines.append(

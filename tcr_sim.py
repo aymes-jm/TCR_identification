@@ -43,6 +43,12 @@ from typing import Any, Iterable
 import numpy as np
 from scipy.signal import windows as sig_windows
 
+from tcr_features import (
+    VIDEO_N_BINS,
+    log_frequency_grid,
+    video_feature_from_iq,
+)
+
 # ---------------------------------------------------------------------------
 # Constantes du modele de signal
 # ---------------------------------------------------------------------------
@@ -51,6 +57,25 @@ MAJOR_TONE_HZ = 100_000.0
 MINOR_TONE_HZ = 20_000.0
 CARRIER_OFFSET_HZ = 50_000.0
 FREQ_ERROR_FRAC = 0.10
+
+# --- Configurations Intelsat / COMSAT -------------------------------------
+# Le ton majeur vaut exactement 1 MHz / 36 et les tons mineurs en sont des
+# sous-multiples : 1 MHz/(36*7) ~ 3968 Hz, /14 ~ 283.45 Hz, /8 ~ 35.4 Hz.
+INTELSAT_MAJOR_HZ = 1_000_000.0 / 36.0
+INTELSAT_MINOR_TONES_HZ = (
+    INTELSAT_MAJOR_HZ / 7.0,
+    INTELSAT_MAJOR_HZ / (7.0 * 14.0),
+    INTELSAT_MAJOR_HZ / (7.0 * 14.0 * 8.0),
+)
+INTELSAT_MINOR_LABELS = ("3968", "283.45", "35.4")
+INTELSAT_TM_RANGE_HZ = (50_000.0, 80_000.0)
+INTELSAT_RATE_MIN_HZ = 500.0
+# Marge entre le bord du lobe principal TM et le ton majeur de ranging.
+INTELSAT_LOBE_GUARD_HZ = 1_000.0
+
+STANDARDS = ("ESA", "Intelsat")
+STANDARD_PROBS = (0.5, 0.5)
+STANDARD_LABELS = {"ESA": "ESA/ECSS", "Intelsat": "Intelsat/COMSAT"}
 
 TM_INDEX_RANGE = (0.5, 1.5)
 MAJOR_INDEX_RANGE = (0.5, 1.0)
@@ -94,11 +119,12 @@ CASE_FLAGS: dict[str, tuple[bool, bool, bool]] = {
 LABEL_KEYS: tuple[tuple[str, Any], ...] = (
     ("carrier_present", np.int8),
     ("carrier_offset_hz", np.float32),
+    ("standard", np.str_),                   # ESA ou Intelsat
     ("tm_present", np.int8),
     ("tm_mod_index", np.float32),
     ("tm_subcarrier_hz", np.float32),        # frequence absolue en bande de base
     ("tm_subcarrier_rel_hz", np.float32),    # frequence relative a la porteuse
-    ("tm_symbol_rate", np.int32),
+    ("tm_symbol_rate", np.float32),
     ("tm_encoding", np.str_),                # NRZ-L, NRZ-M, SP-L (vide si TM absente)
     ("tm_sp", np.int8),                      # 1 = SP-L (Manchester), 0 = NRZ, -1 = absent
     ("major_present", np.int8),
@@ -109,6 +135,7 @@ LABEL_KEYS: tuple[tuple[str, Any], ...] = (
     ("minor_mod_index", np.float32),
     ("minor_freq_hz", np.float32),           # frequence absolue
     ("minor_freq_rel_hz", np.float32),       # relative a la porteuse
+    ("minor_tone_class", np.int8),           # 0/1/2 = 3968/283.45/35.4 Hz (Intelsat)
     ("snr_db", np.float32),
     ("n_avg", np.int32),
     ("fs_hz", np.float32),
@@ -148,6 +175,15 @@ class SimConfig:
     minor_submod_prob: float = 0.25
     minor_submod_freqs: tuple[float, ...] = (4000.0, 800.0, 160.0)
     minor_submod_index_range: tuple[float, float] = (0.05, 0.15)
+    # --- Normes et specificites Intelsat / COMSAT --------------------------
+    standards: tuple[str, ...] = STANDARDS
+    standard_probs: tuple[float, ...] = STANDARD_PROBS
+    intelsat_tm_range_hz: tuple[float, float] = INTELSAT_TM_RANGE_HZ
+    intelsat_major_hz: float = INTELSAT_MAJOR_HZ
+    intelsat_minor_tones_hz: tuple[float, ...] = INTELSAT_MINOR_TONES_HZ
+    intelsat_minor_probs: tuple[float, ...] = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+    intelsat_rate_min_hz: float = INTELSAT_RATE_MIN_HZ
+    intelsat_lobe_guard_hz: float = INTELSAT_LOBE_GUARD_HZ
 
     def n_avg_for(self, rng: np.random.Generator) -> int:
         if self.fixed_n_avg is not None:
@@ -172,10 +208,48 @@ class SimConfig:
 # ---------------------------------------------------------------------------
 # Generation des parametres
 # ---------------------------------------------------------------------------
+def intelsat_max_symbol_rate(
+    f_tm_rel_hz: float,
+    f_major_rel_hz: float,
+    encoding: str,
+    guard_hz: float = INTELSAT_LOBE_GUARD_HZ,
+    rate_min_hz: float = INTELSAT_RATE_MIN_HZ,
+) -> float:
+    """Debit symbole maximal Intelsat sans recouvrement du lobe et des tons.
+
+    Le lobe principal de la modulation de donnees autour de la sous-porteuse
+    TM s'etend environ sur +/- Rs en NRZ (NRZ-L/NRZ-M) et +/- 2*Rs en SP-L
+    (Manchester). Pour qu'il ne recouvre pas le ton majeur (27.777 kHz), on
+    impose ``f_tm - facteur*Rs > f_maj + garde`` ; on conserve aussi la borne
+    constructeur ``Rs <= f_tm / 2``.
+    """
+    factor = 2.0 if encoding == "SP-L" else 1.0
+    available = float(f_tm_rel_hz) - float(f_major_rel_hz) - float(guard_hz)
+    by_tone = available / factor
+    by_subcarrier = float(f_tm_rel_hz) / 2.0
+    return float(max(rate_min_hz, min(by_subcarrier, by_tone)))
+
+
 def sample_params(
-    rng: np.random.Generator, cfg: SimConfig, force_case: str | None = None
+    rng: np.random.Generator,
+    cfg: SimConfig,
+    force_case: str | None = None,
+    force_standard: str | None = None,
+    force_minor_tone_class: int | None = None,
 ) -> dict[str, Any]:
-    """Tire aleatoirement un cas de signal et tous ses parametres."""
+    """Tire aleatoirement une norme, un cas de signal et tous ses parametres."""
+    if force_standard is None:
+        stds = np.asarray(cfg.standards)
+        std_probs = np.asarray(cfg.standard_probs, dtype=float)
+        if std_probs.size != stds.size:
+            std_probs = np.ones(stds.size, dtype=float)
+        std_probs = std_probs / std_probs.sum()
+        standard = str(rng.choice(stds, p=std_probs))
+    else:
+        standard = str(force_standard)
+        if standard not in STANDARDS:
+            raise ValueError(f"Norme inconnue : {standard}")
+
     if force_case is None:
         is_noise = bool(rng.random() < cfg.p_noise)
         case = NOISE_CASE if is_noise else str(rng.choice(np.asarray(CASES)))
@@ -186,21 +260,9 @@ def sample_params(
     tm_p, maj_p, min_p = CASE_FLAGS[case]
 
     f_off = float(rng.uniform(-cfg.carrier_offset_hz, cfg.carrier_offset_hz))
-    f_tm = float(
-        cfg.tm_subcarrier_hz * (1.0 + rng.uniform(-cfg.freq_error_frac, cfg.freq_error_frac))
-    )
-    f_maj = float(
-        cfg.major_tone_hz * (1.0 + rng.uniform(-cfg.freq_error_frac, cfg.freq_error_frac))
-    )
-    f_min = float(
-        cfg.minor_tone_hz * (1.0 + rng.uniform(-cfg.freq_error_frac, cfg.freq_error_frac))
-    )
-
     m_tm = float(rng.uniform(*cfg.tm_index_range))
     m_maj = float(rng.uniform(*cfg.major_index_range))
     m_min = float(rng.uniform(*cfg.minor_index_range))
-
-    symbol_rate = int(rng.choice(np.asarray(cfg.symbol_rates), p=np.asarray(cfg.symbol_rate_probs)))
     snr_db = float(rng.uniform(*cfg.snr_range_db))
 
     # Codage de la TM (NRZ-L / NRZ-M / SP-L), tire uniquement si la TM existe.
@@ -214,17 +276,68 @@ def sample_params(
         tm_encoding = None
         tm_sp = -1
 
-    # Modulation basse frequence optionnelle du ton mineur (sous-harmoniques).
-    submod = None
-    if min_p and rng.random() < cfg.minor_submod_prob:
-        submod = {
-            "freq_hz": float(rng.choice(np.asarray(cfg.minor_submod_freqs))),
-            "index_rad": float(rng.uniform(*cfg.minor_submod_index_range)),
-            "phase_rad": float(rng.uniform(0.0, 2.0 * math.pi)),
-        }
+    minor_tone_class = -1
+    if standard == "Intelsat":
+        lo, hi = cfg.intelsat_tm_range_hz
+        f_tm = float(rng.uniform(float(lo), float(hi)))
+        f_maj = float(cfg.intelsat_major_hz)
+        if min_p:
+            tones = np.asarray(cfg.intelsat_minor_tones_hz, dtype=float)
+            if force_minor_tone_class is not None and 0 <= int(force_minor_tone_class) < len(tones):
+                minor_tone_class = int(force_minor_tone_class)
+            else:
+                probs = np.asarray(cfg.intelsat_minor_probs, dtype=float)
+                probs = probs / probs.sum()
+                minor_tone_class = int(rng.choice(np.arange(len(tones)), p=probs))
+            f_min = float(tones[minor_tone_class])
+        else:
+            f_min = float(cfg.intelsat_minor_tones_hz[0])
+        if tm_p:
+            max_rate = intelsat_max_symbol_rate(
+                f_tm,
+                f_maj,
+                tm_encoding or "NRZ-L",
+                guard_hz=cfg.intelsat_lobe_guard_hz,
+                rate_min_hz=cfg.intelsat_rate_min_hz,
+            )
+            rmin = float(cfg.intelsat_rate_min_hz)
+            # Tirage log-uniforme pour couvrir 500 bauds a Rs_max.
+            symbol_rate = float(
+                math.exp(rng.uniform(math.log(rmin), math.log(max(max_rate, rmin * 1.001))))
+            )
+        else:
+            symbol_rate = float(cfg.intelsat_rate_min_hz)
+        # Pas de sous-modulation basse frequence additionnelle en Intelsat :
+        # les tons mineurs sont deja des sous-harmoniques du ton majeur.
+        submod = None
+    else:
+        f_tm = float(
+            cfg.tm_subcarrier_hz
+            * (1.0 + rng.uniform(-cfg.freq_error_frac, cfg.freq_error_frac))
+        )
+        f_maj = float(
+            cfg.major_tone_hz
+            * (1.0 + rng.uniform(-cfg.freq_error_frac, cfg.freq_error_frac))
+        )
+        f_min = float(
+            cfg.minor_tone_hz
+            * (1.0 + rng.uniform(-cfg.freq_error_frac, cfg.freq_error_frac))
+        )
+        symbol_rate = int(
+            rng.choice(np.asarray(cfg.symbol_rates), p=np.asarray(cfg.symbol_rate_probs))
+        )
+        # Modulation basse frequence optionnelle du ton mineur (sous-harmoniques).
+        submod = None
+        if min_p and rng.random() < cfg.minor_submod_prob:
+            submod = {
+                "freq_hz": float(rng.choice(np.asarray(cfg.minor_submod_freqs))),
+                "index_rad": float(rng.uniform(*cfg.minor_submod_index_range)),
+                "phase_rad": float(rng.uniform(0.0, 2.0 * math.pi)),
+            }
 
     return {
         "case": case,
+        "standard": standard,
         "carrier_present": not is_noise,
         "carrier_offset_hz": f_off,
         "carrier_phase_rad": float(rng.uniform(0.0, 2.0 * math.pi)),
@@ -246,6 +359,7 @@ def sample_params(
         "minor_freq_rel_hz": f_min,
         "minor_freq_hz": f_off + f_min,
         "minor_phase_rad": float(rng.uniform(0.0, 2.0 * math.pi)),
+        "minor_tone_class": minor_tone_class,
         "minor_submod": submod,
         "snr_db": snr_db,
     }
@@ -388,9 +502,18 @@ def make_sample(
     rng: np.random.Generator,
     cfg: SimConfig,
     force_case: str | None = None,
-) -> tuple[np.ndarray, dict[str, Any], np.ndarray]:
-    """Retourne (spectre_db, labels, iq_brut)."""
-    params = sample_params(rng, cfg, force_case=force_case)
+    force_standard: str | None = None,
+    return_video: bool = False,
+    force_minor_tone_class: int | None = None,
+) -> tuple[Any, ...]:
+    """Retourne (spectre_db, labels, iq_brut[, video_db])."""
+    params = sample_params(
+        rng,
+        cfg,
+        force_case=force_case,
+        force_standard=force_standard,
+        force_minor_tone_class=force_minor_tone_class,
+    )
     n_avg = cfg.n_avg_for(rng)
     fs = cfg.fs_for(rng)
     n_samples = n_avg * cfg.n_fft
@@ -399,6 +522,7 @@ def make_sample(
 
     labels: dict[str, Any] = {
         "case": params["case"],
+        "standard": str(params.get("standard", "ESA")),
         "n_avg": n_avg,
         "fs_hz": float(fs),
         "carrier_present": int(params["carrier_present"]),
@@ -414,14 +538,27 @@ def make_sample(
             labels["tm_mod_index"] = float(params["tm_mod_index"]) if present else math.nan
             labels["tm_subcarrier_hz"] = float(params["tm_subcarrier_hz"]) if present else math.nan
             labels["tm_subcarrier_rel_hz"] = float(params["tm_subcarrier_rel_hz"]) if present else math.nan
-            labels["tm_symbol_rate"] = int(params["tm_symbol_rate"]) if present else -1
+            labels["tm_symbol_rate"] = float(params["tm_symbol_rate"]) if present else -1.0
             labels["tm_encoding"] = str(params["tm_encoding"] or "")
             labels["tm_sp"] = int(params["tm_sp"]) if present else -1
         else:
             labels[f"{comp}_mod_index"] = float(params[f"{comp}_mod_index"]) if present else math.nan
             labels[f"{comp}_freq_hz"] = float(params[f"{comp}_freq_hz"]) if present else math.nan
             labels[f"{comp}_freq_rel_hz"] = float(params[f"{comp}_freq_rel_hz"]) if present else math.nan
-    return spectrum, labels, iq
+            if comp == "minor":
+                labels["minor_tone_class"] = (
+                    int(params.get("minor_tone_class", -1)) if present else -1
+                )
+
+    if not return_video:
+        return spectrum, labels, iq
+    video_db = video_feature_from_iq(
+        iq,
+        fs,
+        params["carrier_offset_hz"],
+        params["carrier_phase_rad"],
+    )
+    return spectrum, labels, iq, video_db
 
 
 # ---------------------------------------------------------------------------
@@ -527,34 +664,78 @@ def generate_dataset(
     """Genere n_samples spectres + labels (+ fichiers IQ optionnels)."""
     rng = np.random.default_rng(seed)
     spectra = np.empty((n_samples, cfg.n_fft), dtype=np.float32)
+    video_spectra = np.empty((n_samples, VIDEO_N_BINS), dtype=np.float32)
+    video_freqs = log_frequency_grid(VIDEO_N_BINS)
     label_arrays: dict[str, np.ndarray] = {}
     for key, dtype in LABEL_KEYS:
         if key == "case":
             label_arrays[key] = np.empty(n_samples, dtype="<U16")
         elif key == "tm_encoding":
             label_arrays[key] = np.empty(n_samples, dtype="<U8")
+        elif key == "standard":
+            label_arrays[key] = np.empty(n_samples, dtype="<U16")
         else:
             label_arrays[key] = np.empty(n_samples, dtype=dtype)
 
+    cases_list: list[str | None]
+    standards_list: list[str | None]
+    minor_class_list: list[int | None]
     if stratified:
         n_noise = int(round(cfg.p_noise * n_samples))
         n_noise = min(max(n_noise, 0), n_samples)
-        cases_list: list[str | None] = [NOISE_CASE] * n_noise
+        cases_list = [NOISE_CASE] * n_noise
         remaining = n_samples - n_noise
         for k, case in enumerate(CASES):
             count = remaining // len(CASES) + (1 if k < remaining % len(CASES) else 0)
             cases_list.extend([case] * count)
         rng.shuffle(cases_list)
+        standards_list = [None] * n_samples
+        std_cycle: list[str] = []
+        stds = list(cfg.standards)
+        if stds:
+            for j in range(remaining):
+                std_cycle.append(stds[j % len(stds)])
+            rng.shuffle(std_cycle)
+            idx_std = 0
+            for i, case in enumerate(cases_list):
+                if case != NOISE_CASE and idx_std < len(std_cycle):
+                    standards_list[i] = std_cycle[idx_std]
+                    idx_std += 1
+        # Equilibre les 3 classes de ton mineur Intelsat dans le jeu stratifie.
+        minor_class_list = [None] * n_samples
+        mt_indices = [
+            i
+            for i in range(n_samples)
+            if cases_list[i] not in (None, NOISE_CASE)
+            and standards_list[i] == "Intelsat"
+            and CASE_FLAGS[str(cases_list[i])][2]
+        ]
+        if mt_indices and cfg.intelsat_minor_tones_hz:
+            n_tones = len(cfg.intelsat_minor_tones_hz)
+            cycle = [j % n_tones for j in range(len(mt_indices))]
+            rng.shuffle(cycle)
+            for i, cls in zip(mt_indices, cycle):
+                minor_class_list[i] = int(cls)
     else:
         cases_list = [None] * n_samples
+        standards_list = [None] * n_samples
+        minor_class_list = [None] * n_samples
 
     export_dir = Path(export_iq_dir) if export_iq_dir is not None else None
     if export_dir is not None:
         export_dir.mkdir(parents=True, exist_ok=True)
 
     for i in range(n_samples):
-        spectrum, labels, iq = make_sample(rng, cfg, force_case=cases_list[i])
+        spectrum, labels, iq, video_db = make_sample(
+            rng,
+            cfg,
+            force_case=cases_list[i],
+            force_standard=standards_list[i],
+            return_video=True,
+            force_minor_tone_class=minor_class_list[i],
+        )
         spectra[i] = spectrum
+        video_spectra[i] = video_db
         for key, _ in LABEL_KEYS:
             label_arrays[key][i] = labels[key]
 
@@ -590,8 +771,17 @@ def generate_dataset(
         "n_samples": n_samples,
         "config": asdict(cfg),
         "freqs_hz": freqs.tolist(),
+        "video_n_bins": VIDEO_N_BINS,
+        "video_freqs_hz": video_freqs.tolist(),
     }
-    return {"spectra": spectra, "labels": label_arrays, "freqs_hz": freqs, "meta": meta}
+    return {
+        "spectra": spectra,
+        "video_spectra": video_spectra,
+        "labels": label_arrays,
+        "freqs_hz": freqs,
+        "video_freqs_hz": video_freqs,
+        "meta": meta,
+    }
 
 
 def save_dataset(dataset: dict[str, Any], out_dir: str | Path) -> Path:
@@ -599,7 +789,16 @@ def save_dataset(dataset: dict[str, Any], out_dir: str | Path) -> Path:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    arrays: dict[str, np.ndarray] = {"spectra": dataset["spectra"], "freqs_hz": dataset["freqs_hz"]}
+    arrays: dict[str, np.ndarray] = {
+        "spectra": dataset["spectra"],
+        "freqs_hz": dataset["freqs_hz"],
+    }
+    if "video_spectra" in dataset:
+        arrays["video_spectra"] = dataset["video_spectra"]
+        arrays["video_freqs_hz"] = np.asarray(
+            dataset.get("video_freqs_hz", log_frequency_grid(VIDEO_N_BINS)),
+            dtype=np.float64,
+        )
     arrays.update(dataset["labels"])
     np.savez_compressed(out / "spectra.npz", **arrays)
 
@@ -631,11 +830,24 @@ def load_dataset(data_dir: str | Path) -> dict[str, Any]:
         arrays = {key: npz[key] for key in npz.files}
     spectra = arrays.pop("spectra")
     freqs = arrays.pop("freqs_hz")
+    video_spectra = arrays.pop("video_spectra", None)
+    video_freqs = arrays.pop("video_freqs_hz", None)
     if "fs_hz" not in arrays:
         # Anciens jeux de donnees : un seul Fs dans meta.json.
         fs_default = float(meta.get("fs_hz", DEFAULT_FS))
         arrays["fs_hz"] = np.full(len(spectra), fs_default, dtype=np.float32)
-    return {"spectra": spectra, "labels": arrays, "freqs_hz": freqs, "meta": meta}
+    if "standard" not in arrays:
+        arrays["standard"] = np.full(len(spectra), "ESA", dtype="<U16")
+    if "minor_tone_class" not in arrays:
+        arrays["minor_tone_class"] = np.full(len(spectra), -1, dtype=np.int8)
+    return {
+        "spectra": spectra,
+        "video_spectra": video_spectra,
+        "labels": arrays,
+        "freqs_hz": freqs,
+        "video_freqs_hz": video_freqs,
+        "meta": meta,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -679,6 +891,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="nombre fixe de salves moyennees (par defaut : aleatoire 16..256)",
     )
     p.add_argument("--p-noise", type=float, default=0.10, help="proportion de signaux sans porteuse")
+    p.add_argument(
+        "--standard",
+        choices=("mixed", "ESA", "Intelsat"),
+        default="mixed",
+        help="norme des signaux : melange ESA/ECSS et Intelsat/COMSAT (defaut), ou une seule",
+    )
     p.add_argument("--no-minor-submod", action="store_true", help="desactive la sous-modulation du ton mineur")
     p.add_argument("--export-test-iq", action="store_true", help="exporte les IQ du jeu de test")
     p.add_argument("--iq-dtype", choices=("int16", "float32"), default="int16")
@@ -705,6 +923,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             raise SystemExit(
                 f"Plage Fs invalide : [{fs_range[0]:.0f}, {fs_range[1]:.0f}] Hz"
             )
+    standards = STANDARDS if args.standard == "mixed" else (str(args.standard),)
     cfg = SimConfig(
         fs=fs_value,
         fs_range=fs_range,
@@ -712,6 +931,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         fixed_n_avg=args.n_avg,
         p_noise=args.p_noise,
         minor_submod_prob=0.0 if args.no_minor_submod else 0.25,
+        standards=standards,
     )
     out = Path(args.out)
     if fixed_fs:

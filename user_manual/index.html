@@ -363,7 +363,8 @@
     padding: 14px;
     margin: 14px 0 18px;
   }
-  .figure svg { width: 100%; height: auto; display: block; }
+  .figure svg, .figure img { width: 100%; height: auto; display: block; }
+  .figure img { border: 1px solid #c8d7e3; border-radius: 6px; }
   .figcaption {
     font-size: 13px;
     color: var(--muted);
@@ -665,6 +666,23 @@ pip install -r requirements.txt
         panneau de résultats à droite. La barre d'état en haut à droite indique l'activité
         courante.
       </p>
+
+      <div class="figure">
+        <img src="img/gui_tm_major_minor.png"
+             alt="Capture d'écran réelle de la GUI TCR analysant un fichier IQ Intelsat avec télémétrie, ton majeur et ton mineur détectés">
+        <div class="figcaption">
+          <strong>Capture d'écran réelle de l'IHM</strong> — analyse du fichier
+          <code>data/varfs/test/iq/sample_0138.json</code> (cas <strong>tm+major+minor</strong>,
+          norme <strong>Intelsat/COMSAT</strong>, modèle <code>models_varfs/detector.pt</code> sur
+          <code>cuda:0</code>, <code>2BL = 100 Hz</code>). Dans l'onglet <em>Analyse</em> :
+          porteuse globale présente (p = 1,000), TM présente (p = 1,000, sous-porteuse relative
+          71,912 kHz, débit 1 286 bauds, codage NRZ), ton majeur présent (p = 1,000, 27,733 kHz
+          relatif) et ton mineur présent (p = 1,000, 4,035 kHz relatif, classe Intelsat
+          3 968 Hz, p = 1,000). À gauche, le spectre RF moyenné (traits pointillés = estimations)
+          et le spectre vidéo après PLL et démodulation PM (marqueurs TM 71,91 kHz, majeur
+          27,73 kHz, mineur 4,03 kHz).
+        </div>
+      </div>
 
       <div class="figure">
         <svg viewBox="0 0 960 590" role="img" aria-label="Schéma de la fenêtre de la GUI TCR">

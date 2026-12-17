@@ -7,8 +7,10 @@ Chaine appliquée lorsqu'une porteuse est détectée :
    initiale à t=0 (mesurée sur les premiers échantillons) ;
 2. transposition en bande de base par une PLL du 2e ordre initialisée avec cette
    fréquence et cette phase, ce qui supprime le transitoire d'accrochage ;
-3. démodulation PM par extraction de la phase instantanée du signal en bande
-   de base ;
+3. démodulation PM par extraction de la phase instantanée principale du signal
+   en bande de base (sans dépliement : la déviation PM reste inférieure à pi et
+   ``np.unwrap`` provoquait des glissements de cycle, source d'une remontée de
+   bruit basse fréquence en 1/f^n) ;
 4. calcul du spectre vidéo (densité spectrale du signal démodulé).
 """
 
@@ -182,15 +184,35 @@ def pll_downconvert(
     return baseband.astype(np.complex64), info
 
 
-def pm_demodulate(baseband: np.ndarray, detrend: str = "linear") -> np.ndarray:
-    """Démodulation PM : phase instantanée dépliée du signal en bande de base.
+def pm_demodulate(
+    baseband: np.ndarray,
+    detrend: str = "linear",
+    unwrap: bool = False,
+) -> np.ndarray:
+    """Démodulation PM : phase instantanée du signal en bande de base.
 
-    La phase est débarrassée de sa valeur moyenne et d'une éventuelle rampe
-    résiduelle (désaccord de fréquence très lent) afin que le spectre vidéo ne
-    soit pas dominé par une composante continue.
+    La phase est extraite directement par ``np.angle`` (phase principale dans
+    ``(-pi, pi]``). Pour les signaux TCR, la déviation totale de phase vaut au
+    plus ``m_TM + m_maj + m_min <= 3.1 rad < pi`` : la phase principale est donc
+    exacte et un dépliement est inutile.
+
+    Ne pas déplier est important : les sauts de phase légitimes entre deux
+    échantillons (transitions BPSK de la TM, pente rapide des tons à faible
+    ``Fs``, bruit) peuvent dépasser ``pi``. ``np.unwrap`` les interprète alors
+    comme des franchissements de la coupure ``+/-pi`` et ajoute ou retire
+    ``2*pi`` : ce sont des glissements de cycle. Leur accumulation constitue
+    une dérive en marches basse fréquence dont le spectre vidéo remonte vers
+    0 Hz en ``1/f^n`` (faux pied de porteuse). ``unwrap=True`` reste disponible
+    pour un signal dont la déviation de phase excéderait réellement ``pi``.
+
+    La phase est ensuite débarrassée de sa valeur moyenne et d'une éventuelle
+    rampe résiduelle (désaccord de fréquence très lent) afin que le spectre
+    vidéo ne soit pas dominé par une composante continue.
     """
     bb = np.asarray(baseband, dtype=np.complex128)
-    phase = np.unwrap(np.angle(bb)).astype(np.float64)
+    phase = np.angle(bb).astype(np.float64)
+    if unwrap:
+        phase = np.unwrap(phase)
     n = len(phase)
     if n > 1 and detrend == "linear":
         t = np.arange(n, dtype=np.float64)

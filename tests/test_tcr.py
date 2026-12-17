@@ -335,6 +335,44 @@ class TestPll(unittest.TestCase):
         self.assertLess(abs(peak - f_tone), 2.0 * fs / n)
         self.assertAlmostEqual(float(np.std(video)), amp / math.sqrt(2.0), delta=0.05)
 
+    def test_pm_demodulate_avoid_cycle_slips_and_1_over_f(self) -> None:
+        from tcr_pll import pm_demodulate, video_spectrum
+
+        # Signal PM aux bornes des indices de modulation (deviation < pi), avec
+        # des transitions BPSK rapides : les sauts de phase entre echantillons
+        # peuvent depasser pi, ce qui faisait deraper np.unwrap par glissements
+        # de cycle (remontee 1/f^n pres de 0 Hz dans le spectre video).
+        fs = 500_000.0
+        n = 65_536
+        t = np.arange(n, dtype=np.float64) / fs
+        rng = np.random.default_rng(0)
+        rs = 32_768.0
+        bits = rng.integers(0, 2, int(n * rs / fs) + 4) * 2.0 - 1.0
+        data = bits[np.minimum((t * rs).astype(int), len(bits) - 1)]
+        phase_true = (
+            1.5 * data * np.cos(2.0 * math.pi * 65_536.0 * t + 0.2)
+            + 1.0 * np.cos(2.0 * math.pi * 100_000.0 * t + 0.7)
+            + 0.6 * np.cos(2.0 * math.pi * 20_000.0 * t + 1.1)
+        )
+        self.assertLess(float(np.max(np.abs(phase_true))), math.pi)
+        bb = np.exp(1j * phase_true)
+
+        video = pm_demodulate(bb)
+        tt = np.arange(n, dtype=np.float64)
+        dt = tt - tt.mean()
+        dp = phase_true - phase_true.mean()
+        ref = dp - float(np.dot(dt, dp) / np.dot(dt, dt)) * dt
+        self.assertLess(float(np.max(np.abs(video - ref))), 1e-6)
+
+        # La version avec unwrap accumule des glissements de cycle marques.
+        old = pm_demodulate(bb, unwrap=True)
+        self.assertGreater(float(np.ptp(old)), float(np.ptp(video)) + 2.0 * math.pi)
+
+        freqs, psd_db = video_spectrum(video, fs)
+        low = (freqs >= 0.0) & (freqs < 200.0)
+        mid = (freqs >= 4000.0) & (freqs < 15_000.0)
+        self.assertLess(float(np.mean(psd_db[low])), float(np.mean(psd_db[mid])) + 5.0)
+
     def test_estimate_residual_carrier_fft(self) -> None:
         from tcr_pll import estimate_residual_carrier
 

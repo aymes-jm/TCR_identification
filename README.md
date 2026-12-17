@@ -224,7 +224,12 @@ La fenêtre permet de :
   premiers échantillons (8192 par défaut) ; transposer ensuite le signal en bande de
   base avec une **PLL du 2e ordre initialisée en fréquence ET en phase** (fréquence
   finale et phase initiale affichées dans le titre du spectre vidéo, boucle de
-  300 Hz), appliquer une **démodulation PM** (phase instantanée dépliée, détendancée)
+  300 Hz), appliquer une **démodulation PM** (phase instantanée principale
+  `np.angle`, sans dépliement — la déviation PM maximale `m_TM + m_maj + m_min
+  ≤ 3,1 rad` reste inférieure à π ; un dépliement par `np.unwrap` interprétait
+  les sauts légitimes > π des transitions BPSK à fort indice comme des
+  glissements de cycle et créait une remontée de bruit basse fréquence en
+  `1/f^n` près de 0 Hz — puis détendance linéaire)
   puis afficher le **spectre vidéo** sous le spectre initial, avec les marqueurs des
   fréquences relatives **TM**, **ton majeur** et **ton mineur** des composantes
   détectées ; l'initialisation conjointe fréquence/phase supprime le transitoire

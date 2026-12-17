@@ -1585,7 +1585,7 @@
         "rate_cont_mae_log10": 0.018195681109836884,
         "encoding_accuracy": 1.0,
         "minor_tone_accuracy": NaN,
-        "standard_accuracy": 0.8767123287671232
+        "standard_accuracy": 1.0
       },
       "Intelsat": {
         "n": 126,
@@ -1602,7 +1602,7 @@
         "rate_cont_mae_log10": 0.045321036974537314,
         "encoding_accuracy": 0.9841269841269841,
         "minor_tone_accuracy": 1.0,
-        "standard_accuracy": 0.8492063492063492
+        "standard_accuracy": 1.0
       }
     },
     "per_snr": [
@@ -2437,7 +2437,7 @@
         "rate_cont_mae_log10": 0.017008462245220513,
         "encoding_accuracy": 0.9777777777777777,
         "minor_tone_accuracy": NaN,
-        "standard_accuracy": 0.9222222222222223
+        "standard_accuracy": 1.0
       },
       "Intelsat": {
         "n": 90,
@@ -2454,7 +2454,7 @@
         "rate_cont_mae_log10": 0.06732745152518098,
         "encoding_accuracy": 0.9555555555555556,
         "minor_tone_accuracy": 1.0,
-        "standard_accuracy": 0.7888888888888889
+        "standard_accuracy": 1.0
       }
     },
     "per_snr": [

@@ -1839,9 +1839,10 @@ def evaluate_predictions(
         item_std["minor_tone_accuracy"] = (
             float(np.mean(mt_pred[m] == mt_raw[m])) if m.any() else math.nan
         )
+        m = sel & mask_std
         item_std["standard_accuracy"] = (
-            float(np.mean(std_pred[sel] == std_true[sel]))
-            if sel.any() and "standard_class" in pred else math.nan
+            float(np.mean(std_pred[m] == std_true[m]))
+            if m.any() and "standard_class" in pred else math.nan
         )
         out["per_standard"][std_name] = item_std
 

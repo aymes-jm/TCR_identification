@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Donnees volumineuses, regenerees par tcr_sim.py / run_all.py
+data/
+# Anciens runs a Fs fixe, conserves localement (non versionnes)
+models/
+models_2000/
+models_3000/
+results/
+results_2000/
+results_3000/

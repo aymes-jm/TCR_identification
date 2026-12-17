@@ -1,0 +1,1572 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manuel utilisateur — GUI TCR (Analyse IQ et simulation)</title>
+<style>
+  :root {
+    --navy: #12324f;
+    --navy-dark: #0b2238;
+    --teal: #0f766e;
+    --teal-soft: #e6f4f2;
+    --amber: #b45309;
+    --amber-soft: #fff4e5;
+    --red: #b03a2e;
+    --red-soft: #fdecea;
+    --green: #1b7f3a;
+    --green-soft: #eaf6ee;
+    --ink: #1b2430;
+    --muted: #5b6775;
+    --line: #d9e1e8;
+    --bg: #f4f7f9;
+    --card: #ffffff;
+    --code-bg: #f1f5f8;
+    --radius: 12px;
+    --shadow: 0 1px 2px rgba(16, 35, 55, .06), 0 8px 24px rgba(16, 35, 55, .06);
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.62;
+  }
+
+  a { color: var(--teal); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 272px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--navy-dark);
+    color: #dce7ef;
+    padding: 26px 18px 30px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+    font-weight: 700;
+    letter-spacing: .02em;
+    color: #fff;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #14b8a6, #0f766e);
+    color: #062a27;
+    font-weight: 800;
+    font-size: 14px;
+  }
+
+  .sidebar .subtitle {
+    font-size: 12.5px;
+    color: #9fb4c5;
+    margin: 0 0 20px;
+  }
+
+  .toc-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .12em;
+    color: #8ba3b7;
+    margin: 22px 0 8px;
+  }
+
+  .toc { list-style: none; margin: 0; padding: 0; }
+  .toc li { margin: 2px 0; }
+  .toc a {
+    display: block;
+    color: #c9d8e4;
+    padding: 5px 9px;
+    border-radius: 7px;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .toc a:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, .07);
+    text-decoration: none;
+  }
+  .toc .num {
+    display: inline-block;
+    width: 22px;
+    color: #6f8ca5;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sidebar-foot {
+    margin-top: 26px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, .12);
+    font-size: 12px;
+    color: #8ba3b7;
+  }
+
+  /* ---------- Main ---------- */
+  .main {
+    width: 100%;
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 34px 42px 80px;
+  }
+
+  .hero {
+    background: linear-gradient(135deg, #12324f 0%, #174a63 55%, #0f766e 100%);
+    color: #fff;
+    border-radius: 18px;
+    padding: 34px 36px 30px;
+    box-shadow: var(--shadow);
+    margin-bottom: 30px;
+  }
+
+  .hero .kicker {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .14em;
+    color: #a9e5dc;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+
+  .hero h1 {
+    margin: 0 0 10px;
+    font-size: 32px;
+    line-height: 1.18;
+    letter-spacing: -.01em;
+  }
+
+  .hero p {
+    margin: 0;
+    max-width: 800px;
+    color: #d7eaf3;
+    font-size: 16px;
+  }
+
+  .hero-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 18px;
+    font-size: 12.5px;
+  }
+
+  .hero-meta span {
+    background: rgba(255, 255, 255, .13);
+    border: 1px solid rgba(255, 255, 255, .18);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+
+  section {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 26px 30px 28px;
+    margin-bottom: 22px;
+    box-shadow: 0 1px 1px rgba(16, 35, 55, .03);
+  }
+
+  section > h2 {
+    margin: 0 0 14px;
+    font-size: 23px;
+    color: var(--navy);
+    line-height: 1.25;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  section > h2 .sec-num {
+    font-size: 13px;
+    color: var(--teal);
+    background: var(--teal-soft);
+    border-radius: 7px;
+    padding: 2px 8px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  h3 {
+    margin: 24px 0 8px;
+    font-size: 17.5px;
+    color: var(--navy);
+  }
+
+  h4 {
+    margin: 18px 0 6px;
+    font-size: 15.5px;
+    color: #223d55;
+  }
+
+  p { margin: 8px 0 12px; }
+
+  ul, ol { margin: 8px 0 14px; padding-left: 24px; }
+  li { margin: 4px 0; }
+
+  code, kbd, .mono {
+    font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+    font-size: .9em;
+  }
+
+  :not(pre) > code {
+    background: var(--code-bg);
+    border: 1px solid #e1e8ee;
+    border-radius: 5px;
+    padding: 1px 5px;
+    color: #143d58;
+  }
+
+  pre {
+    background: #0f2233;
+    color: #dce8f1;
+    padding: 15px 18px;
+    border-radius: 10px;
+    overflow-x: auto;
+    font-size: 13.5px;
+    line-height: 1.55;
+    margin: 10px 0 16px;
+  }
+
+  pre code { color: inherit; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0 18px;
+    font-size: 14.5px;
+  }
+
+  th, td {
+    border: 1px solid var(--line);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  th {
+    background: #eef3f7;
+    color: #17364e;
+    font-weight: 650;
+  }
+
+  tbody tr:nth-child(even) td { background: #fafcfe; }
+
+  .table-wrap { overflow-x: auto; }
+
+  .note, .tip, .warn {
+    border-radius: 9px;
+    padding: 12px 15px;
+    margin: 14px 0;
+    border: 1px solid transparent;
+    font-size: 14.5px;
+  }
+
+  .note {
+    background: #eef5fb;
+    border-color: #cbddec;
+    border-left: 4px solid #2b6f9e;
+  }
+  .tip {
+    background: var(--green-soft);
+    border-color: #c4e3cf;
+    border-left: 4px solid var(--green);
+  }
+  .warn {
+    background: var(--amber-soft);
+    border-color: #f1d6ae;
+    border-left: 4px solid var(--amber);
+  }
+  .note strong, .tip strong, .warn strong { color: inherit; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .mini-card {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    background: #fbfdfe;
+  }
+  .mini-card h4 { margin-top: 0; }
+
+  .badge {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 650;
+    padding: 2px 8px;
+    border-radius: 999px;
+    vertical-align: 1px;
+  }
+  .badge.ok { background: var(--green-soft); color: var(--green); border: 1px solid #b9dcc4; }
+  .badge.ko { background: var(--red-soft); color: var(--red); border: 1px solid #ecc3be; }
+  .badge.info { background: var(--teal-soft); color: var(--teal); border: 1px solid #b9ded8; }
+  .badge.opt { background: var(--amber-soft); color: var(--amber); border: 1px solid #f0d3a6; }
+
+  .steps {
+    counter-reset: step;
+    list-style: none;
+    padding: 0;
+    margin: 12px 0 18px;
+  }
+  .steps > li {
+    position: relative;
+    padding-left: 42px;
+    margin: 12px 0;
+  }
+  .steps > li::before {
+    counter-increment: step;
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 27px;
+    height: 27px;
+    border-radius: 50%;
+    background: var(--teal);
+    color: #fff;
+    font-weight: 700;
+    font-size: 13.5px;
+    display: grid;
+    place-items: center;
+  }
+
+  .figure {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fbfdfe;
+    padding: 14px;
+    margin: 14px 0 18px;
+  }
+  .figure svg { width: 100%; height: auto; display: block; }
+  .figcaption {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 8px;
+    text-align: center;
+  }
+
+  .color-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: -1px;
+  }
+
+  footer.page-foot {
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 18px 0 0;
+  }
+
+  .back-top {
+    float: right;
+    font-size: 12.5px;
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    .sidebar {
+      position: static;
+      height: auto;
+      padding: 18px 22px;
+    }
+    .toc {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2px 10px;
+    }
+    .sidebar-foot { display: none; }
+    .main { padding: 24px 18px 56px; }
+    section { padding: 20px 18px 22px; }
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+
+  @media print {
+    body { background: #fff; font-size: 11pt; }
+    .layout { display: block; }
+    .sidebar, .back-top { display: none; }
+    .main { max-width: none; padding: 0; }
+    .hero {
+      color: #000;
+      background: #fff;
+      border: 1px solid #999;
+      box-shadow: none;
+      padding: 16px;
+    }
+    .hero p, .hero .kicker { color: #333; }
+    .hero-meta span { background: #fff; border-color: #999; }
+    section {
+      border: 0;
+      box-shadow: none;
+      padding: 0;
+      margin: 0 0 18px;
+      break-inside: avoid-page;
+    }
+    section > h2 { break-after: avoid; }
+    pre { white-space: pre-wrap; }
+    table, .figure, .note, .tip, .warn { break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <!-- ======================= SOMMAIRE ======================= -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">TCR</div>
+      <div>Manuel GUI</div>
+    </div>
+    <p class="subtitle">Analyse IQ et simulation de signaux TCR bord</p>
+
+    <div class="toc-title">Sommaire</div>
+    <ul class="toc">
+      <li><a href="#presentation"><span class="num">1</span>Présentation</a></li>
+      <li><a href="#installation"><span class="num">2</span>Installation et lancement</a></li>
+      <li><a href="#demarrage"><span class="num">3</span>Prise en main rapide</a></li>
+      <li><a href="#interface"><span class="num">4</span>Description de l'interface</a></li>
+      <li><a href="#fichier-iq"><span class="num">5</span>Analyser un fichier IQ</a></li>
+      <li><a href="#simulation"><span class="num">6</span>Simuler un signal</a></li>
+      <li><a href="#parametres"><span class="num">7</span>Modèle et prétraitement</a></li>
+      <li><a href="#resultats"><span class="num">8</span>Lire les résultats</a></li>
+      <li><a href="#graphiques"><span class="num">9</span>Comprendre les graphiques</a></li>
+      <li><a href="#export"><span class="num">10</span>Exporter en JSON</a></li>
+      <li><a href="#bonnes-pratiques"><span class="num">11</span>Bonnes pratiques et limites</a></li>
+      <li><a href="#depannage"><span class="num">12</span>Dépannage</a></li>
+      <li><a href="#glossaire"><span class="num">13</span>Glossaire</a></li>
+      <li><a href="#references"><span class="num">14</span>Commandes et références</a></li>
+    </ul>
+
+    <div class="sidebar-foot">
+      Projet <code>TCR_identification</code><br>
+      Normes ESA/ECSS et Intelsat/COMSAT<br>
+      Mise à jour : décembre 2026
+    </div>
+  </aside>
+
+  <!-- ======================= CONTENU ======================= -->
+  <main class="main">
+
+    <header class="hero">
+      <div class="kicker">Manuel utilisateur</div>
+      <h1>GUI TCR — Analyse IQ et simulation</h1>
+      <p>
+        Interface graphique Tkinter pour analyser un signal TCR bord à partir d'un fichier
+        IQ/JSON ou simuler un signal, afficher le spectre RF et le spectre vidéo après
+        PLL/démodulation PM, et interpréter les estimations du réseau de neurones.
+      </p>
+      <div class="hero-meta">
+        <span>Application : <code>tcr_gui.py</code></span>
+        <span>Normes : ESA/ECSS · Intelsat/COMSAT</span>
+        <span>PLL 2BL : 10 à 3000 Hz</span>
+        <span>Sortie : écran + JSON</span>
+      </div>
+    </header>
+
+    <!-- 1 -->
+    <section id="presentation">
+      <h2><span class="sec-num">1</span>Présentation</h2>
+      <p>
+        La GUI <strong>TCR</strong> permet de charger un enregistrement IQ réel ou de générer
+        un signal simulé, puis d'obtenir en une seule analyse :
+      </p>
+      <ul>
+        <li>la <strong>présence</strong> de la porteuse globale, de la télémétrie (TM), du ton
+            majeur et du ton mineur ;</li>
+        <li>la <strong>norme</strong> détectée : ESA/ECSS ou Intelsat/COMSAT ;</li>
+        <li>l'<strong>offset de fréquence</strong> de porteuse et le <strong>SNR</strong> estimé ;</li>
+        <li>les <strong>indices de modulation</strong> et les <strong>fréquences</strong> relative et
+            absolue de chaque composante ;</li>
+        <li>le <strong>débit symbole TM</strong> : classe discrète pour ESA/ECSS, estimation continue
+            pour Intelsat/COMSAT ;</li>
+        <li>le <strong>codage TM</strong> : NRZ (NRZ-L ou NRZ-M) ou SP (SP-L / Manchester) ;</li>
+        <li>pour Intelsat/COMSAT, la <strong>classe de ton mineur</strong> : 3968 Hz, 283,45 Hz ou 35,4 Hz ;</li>
+        <li>le <strong>spectre moyenné</strong> et le <strong>spectre vidéo</strong> calculé après PLL
+            et démodulation PM.</li>
+      </ul>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>Deux sources possibles</h4>
+          <p>
+            Un <strong>fichier IQ</strong> décrit par un JSON, ou un <strong>signal simulé</strong>
+            à la volée (cas et norme au choix, graine reproductible). Dans le second cas, un onglet
+            « Vérité simulée » affiche les paramètres vrais pour comparaison.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Modèle embarqué</h4>
+          <p>
+            Par défaut, la GUI charge <code>models_varfs/detector.pt</code> (CNN 1D bi-branches
+            RF + vidéo, ~207 000 paramètres). Le modèle est mémorisé et rechargé uniquement si
+            son chemin ou le périphérique change.
+          </p>
+        </div>
+      </div>
+
+      <div class="note">
+        <strong>À savoir :</strong> cette interface utilise le même moteur d'inférence que
+        <code>infer.py</code> (fonction <code>infer_iq</code>) et le même simulateur que
+        <code>tcr_sim.py</code>. Les résultats affichés et exportés sont donc cohérents avec
+        les sorties en ligne de commande.
+      </div>
+    </section>
+
+    <!-- 2 -->
+    <section id="installation">
+      <h2><span class="sec-num">2</span>Installation et lancement</h2>
+
+      <h3>Prérequis</h3>
+      <ul>
+        <li>Python 3.11 et l'environnement virtuel du projet <code>.venv</code> ;</li>
+        <li><strong>tkinter</strong> (paquet système <code>python3-tk</code> sous Linux) ;</li>
+        <li><strong>matplotlib</strong> avec le backend <code>TkAgg</code> ;</li>
+        <li><strong>numpy</strong>, <strong>torch</strong> (CPU ou CUDA), <strong>scikit-learn</strong> ;</li>
+        <li>un modèle entraîné <code>.pt</code> et, pour l'analyse réelle, des fichiers
+            <code>.iq</code> + descripteur <code>.json</code>.</li>
+      </ul>
+
+      <p>Installation de l'environnement (depuis la racine du projet) :</p>
+      <pre><code>python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+# GPU NVIDIA CUDA (adapter la version au pilote) :
+# pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu130</code></pre>
+
+      <h3>Lancement de base</h3>
+      <pre><code>.venv/bin/python tcr_gui.py</code></pre>
+      <p>
+        Au démarrage, le modèle proposé est le premier trouvé parmi
+        <code>models_varfs/detector.pt</code>, <code>models_3000/detector.pt</code>,
+        <code>models_2000/detector.pt</code>, <code>models/detector.pt</code>.
+        Le périphérique est <code>auto</code> (CUDA si disponible, sinon CPU).
+      </p>
+
+      <h3>Options en ligne de commande</h3>
+      <table>
+        <thead>
+          <tr><th>Option</th><th>Valeurs</th><th>Effet</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>--model CHEMIN</code></td>
+            <td>fichier <code>.pt</code></td>
+            <td>Modèle chargé au démarrage (sinon modèle par défaut).</td>
+          </tr>
+          <tr>
+            <td><code>--device</code></td>
+            <td><code>auto</code>, <code>cuda</code>, <code>cpu</code></td>
+            <td>Périphérique d'inférence initial.</td>
+          </tr>
+          <tr>
+            <td><code>--iq CHEMIN</code></td>
+            <td>descripteur <code>.json</code> (ou <code>.iq</code>)</td>
+            <td>Lance immédiatement l'analyse de ce fichier à l'ouverture de la fenêtre.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>Exemples :</p>
+      <pre><code># Dernier modèle, détection automatique du GPU
+.venv/bin/python tcr_gui.py
+
+# Modèle et périphérique explicites, ouverture directe d'un échantillon
+.venv/bin/python tcr_gui.py --model models_varfs/detector.pt --device cuda \
+    --iq data/varfs/test/iq/sample_0024.json
+
+# Forcer le CPU
+.venv/bin/python tcr_gui.py --device cpu</code></pre>
+
+      <div class="note">
+        <strong>Chemin de modèle relatif :</strong> si un chemin relatif saisi dans le champ
+        « Modèle » n'existe pas depuis le répertoire courant, la GUI le recherche aussi
+        relativement à la racine du projet (le dossier contenant <code>tcr_gui.py</code>).
+      </div>
+    </section>
+
+    <!-- 3 -->
+    <section id="demarrage">
+      <h2><span class="sec-num">3</span>Prise en main rapide</h2>
+
+      <h3>Scénario A — Simuler et analyser un signal</h3>
+      <ol class="steps">
+        <li>Dans <strong>Source du signal</strong>, choisissez un <strong>Cas</strong> (par exemple
+            <code>tm+major+minor — télémesure + tons majeur et mineur</code>).</li>
+        <li>Choisissez éventuellement la <strong>Norme</strong> : <em>Aléatoire (ESA/Intelsat)</em>,
+            <em>ESA/ECSS</em> ou <em>Intelsat/COMSAT</em>.</li>
+        <li>Laissez <strong>Graine</strong> vide pour un tirage aléatoire, ou saisissez un entier
+            (par exemple <code>42</code>) pour retrouver exactement le même signal.</li>
+        <li>Vérifiez <strong>Modèle</strong>, <strong>Périphérique</strong>, <strong>Seuil présence</strong>
+            (0,5 par défaut), <strong>Salves</strong> (<code>auto</code>) et <strong>Boucle PLL 2BL</strong>
+            (100 Hz par défaut).</li>
+        <li>Cliquez sur <strong>Simuler et analyser</strong>.</li>
+        <li>Lisez l'onglet <strong>Analyse</strong> à droite et comparez-le à l'onglet
+            <strong>Vérité simulée</strong> ; les courbes et marqueurs sont à gauche.</li>
+      </ol>
+
+      <h3>Scénario B — Analyser un fichier IQ existant</h3>
+      <ol class="steps">
+        <li>Cliquez sur <strong>Ouvrir un fichier IQ (JSON)…</strong>.</li>
+        <li>Sélectionnez le descripteur <code>.json</code>, ou directement le fichier
+            <code>.iq</code>/<code>.bin</code>/<code>.raw</code>/<code>.dat</code> : la GUI cherche
+            alors le <code>.json</code> de même radical.</li>
+        <li>Ajustez si besoin le seuil, le nombre de salves ou le <code>2BL</code>. Après une
+            modification, rouvrez le même fichier avec le bouton d'ouverture pour relancer
+            l'analyse avec les nouveaux réglages.</li>
+        <li>Consultez l'onglet <strong>Analyse</strong> et les deux spectres.</li>
+        <li>Cliquez sur <strong>Exporter résultat JSON…</strong> pour sauvegarder l'analyse.</li>
+      </ol>
+
+      <div class="tip">
+        <strong>Astuce :</strong> pour comparer plusieurs réglages de <code>2BL</code> ou de seuil
+        sur le même fichier, modifiez le paramètre puis rouvrez le même fichier : le modèle reste
+        en mémoire, seule l'analyse est recalculée.
+      </div>
+    </section>
+
+    <!-- 4 -->
+    <section id="interface">
+      <h2><span class="sec-num">4</span>Description de l'interface</h2>
+      <p>
+        La fenêtre, intitulée <strong>« TCR — Analyse IQ et spectre »</strong>, est organisée en
+        quatre zones : source du signal, modèle et prétraitement, panneau graphique à gauche et
+        panneau de résultats à droite. La barre d'état en haut à droite indique l'activité
+        courante.
+      </p>
+
+      <div class="figure">
+        <svg viewBox="0 0 960 590" role="img" aria-label="Schéma de la fenêtre de la GUI TCR">
+          <rect x="10" y="10" width="940" height="570" rx="10" fill="#ffffff" stroke="#b9c7d3" stroke-width="2"/>
+          <!-- title bar -->
+          <rect x="10" y="10" width="940" height="34" rx="10" fill="#12324f"/>
+          <rect x="10" y="30" width="940" height="14" fill="#12324f"/>
+          <circle cx="30" cy="27" r="5" fill="#e16c61"/>
+          <circle cx="48" cy="27" r="5" fill="#e6b450"/>
+          <circle cx="66" cy="27" r="5" fill="#5fb176"/>
+          <text x="84" y="31" font-size="12" fill="#ffffff" font-family="sans-serif">TCR — Analyse IQ et spectre</text>
+
+          <!-- header -->
+          <text x="26" y="68" font-size="14" font-weight="700" fill="#12324f" font-family="sans-serif">Analyse TCR — fichier IQ ou simulation</text>
+          <text x="720" y="68" font-size="10" fill="#667788" font-family="sans-serif">Prêt — ouvrez un descripteur JSON…</text>
+
+          <!-- source -->
+          <rect x="24" y="82" width="912" height="86" rx="6" fill="#f8fbfd" stroke="#c8d7e3"/>
+          <text x="36" y="99" font-size="11" font-weight="700" fill="#0f766e" font-family="sans-serif">Source du signal</text>
+          <rect x="36" y="108" width="176" height="26" rx="4" fill="#0f766e"/>
+          <text x="124" y="125" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff" font-family="sans-serif">Ouvrir un fichier IQ (JSON)…</text>
+          <text x="224" y="125" font-size="10.5" fill="#334" font-family="sans-serif">ou simuler :</text>
+          <text x="292" y="125" font-size="10.5" fill="#556" font-family="sans-serif">Cas</text>
+          <rect x="316" y="108" width="298" height="26" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="325" y="125" font-size="10" fill="#334" font-family="sans-serif">Aléatoire (cas tiré au hasard)</text>
+          <text x="630" y="115" font-size="9.5" fill="#556" font-family="sans-serif">Graine</text>
+          <rect x="630" y="119" width="60" height="16" rx="3" fill="#fff" stroke="#b9c7d3"/>
+          <rect x="702" y="108" width="124" height="26" rx="4" fill="#e9eef3" stroke="#9db0c0"/>
+          <text x="764" y="125" text-anchor="middle" font-size="10.5" fill="#12324f" font-family="sans-serif">Simuler et analyser</text>
+          <rect x="836" y="108" width="90" height="26" rx="4" fill="#f1f4f7" stroke="#c3ced8"/>
+          <text x="881" y="121" text-anchor="middle" font-size="8.6" fill="#778" font-family="sans-serif">Exporter JSON…</text>
+          <text x="300" y="148" font-size="10" fill="#334" font-family="sans-serif">Norme :</text>
+          <rect x="346" y="133" width="150" height="22" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="355" y="148" font-size="10" fill="#334" font-family="sans-serif">Aléatoire (ESA/Intelsat)</text>
+          <text x="520" y="148" font-size="10" fill="#334" font-family="sans-serif">Boucle PLL 2BL (Hz) :</text>
+          <rect x="642" y="133" width="58" height="22" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="671" y="148" text-anchor="middle" font-size="10" fill="#334" font-family="sans-serif">100</text>
+
+          <!-- model -->
+          <rect x="24" y="178" width="912" height="62" rx="6" fill="#f8fbfd" stroke="#c8d7e3"/>
+          <text x="36" y="195" font-size="11" font-weight="700" fill="#0f766e" font-family="sans-serif">Modèle et prétraitement</text>
+          <text x="36" y="222" font-size="10" fill="#556" font-family="sans-serif">Modèle :</text>
+          <rect x="86" y="207" width="286" height="22" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="94" y="222" font-size="9.5" fill="#334" font-family="monospace">models_varfs/detector.pt</text>
+          <rect x="380" y="207" width="72" height="22" rx="4" fill="#eef2f6" stroke="#b9c7d3"/>
+          <text x="416" y="222" text-anchor="middle" font-size="10" fill="#334" font-family="sans-serif">Parcourir…</text>
+          <text x="472" y="222" font-size="10" fill="#556" font-family="sans-serif">Périphérique :</text>
+          <rect x="552" y="207" width="52" height="22" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="578" y="222" text-anchor="middle" font-size="10" fill="#334" font-family="sans-serif">auto</text>
+          <text x="620" y="222" font-size="10" fill="#556" font-family="sans-serif">Seuil présence :</text>
+          <rect x="708" y="207" width="48" height="22" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="732" y="222" text-anchor="middle" font-size="10" fill="#334" font-family="sans-serif">0.5</text>
+          <text x="772" y="222" font-size="10" fill="#556" font-family="sans-serif">Salves (auto/N) :</text>
+          <rect x="861" y="207" width="58" height="22" rx="4" fill="#fff" stroke="#b9c7d3"/>
+          <text x="890" y="222" text-anchor="middle" font-size="10" fill="#334" font-family="sans-serif">auto</text>
+
+          <!-- left plot -->
+          <rect x="24" y="252" width="580" height="306" rx="6" fill="#fbfdfe" stroke="#c8d7e3"/>
+          <rect x="36" y="264" width="556" height="128" rx="4" fill="#fff" stroke="#dbe4eb"/>
+          <polyline points="48,372 104,354 148,360 194,318 242,350 286,332 332,356 382,344 430,352 478,336 524,360 574,366" fill="none" stroke="#2c3e50" stroke-width="1.4"/>
+          <line x1="194" y1="272" x2="194" y2="384" stroke="#222222" stroke-dasharray="3 3"/>
+          <line x1="332" y1="272" x2="332" y2="384" stroke="#d97706" stroke-dasharray="3 3"/>
+          <line x1="430" y1="272" x2="430" y2="384" stroke="#2e8b57" stroke-dasharray="3 3"/>
+          <line x1="478" y1="272" x2="478" y2="384" stroke="#c0392b" stroke-dasharray="3 3"/>
+          <text x="44" y="282" font-size="9.5" font-weight="700" fill="#334" font-family="sans-serif">Spectre moyenné (dB/Hz)</text>
+          <rect x="36" y="404" width="556" height="140" rx="4" fill="#fff" stroke="#dbe4eb"/>
+          <polyline points="48,510 86,500 118,506 152,490 180,498 210,472 232,430 252,466 276,494 320,500 360,492 404,506 450,498 520,508 580,502" fill="none" stroke="#1f618d" stroke-width="1.4"/>
+          <line x1="232" y1="416" x2="232" y2="534" stroke="#2e8b57" stroke-dasharray="3 3"/>
+          <line x1="210" y1="416" x2="210" y2="534" stroke="#d97706" stroke-dasharray="3 3"/>
+          <line x1="152" y1="416" x2="152" y2="534" stroke="#c0392b" stroke-dasharray="3 3"/>
+          <text x="44" y="422" font-size="9.5" font-weight="700" fill="#334" font-family="sans-serif">Spectre vidéo (après PLL + démodulation PM)</text>
+          <text x="300" y="550" text-anchor="middle" font-size="9" fill="#778" font-family="sans-serif">Barre d'outils Matplotlib : accueil, navigation, zoom, sauvegarde</text>
+
+          <!-- right tabs -->
+          <rect x="616" y="252" width="320" height="306" rx="6" fill="#fbfdfe" stroke="#c8d7e3"/>
+          <rect x="628" y="264" width="84" height="25" rx="4" fill="#fff" stroke="#c8d7e3"/>
+          <text x="670" y="281" text-anchor="middle" font-size="10.5" font-weight="700" fill="#12324f" font-family="sans-serif">Analyse</text>
+          <rect x="714" y="264" width="112" height="25" rx="4" fill="#eef2f6" stroke="#c8d7e3"/>
+          <text x="770" y="281" text-anchor="middle" font-size="10.5" fill="#445" font-family="sans-serif">Vérité simulée</text>
+          <text x="634" y="310" font-size="9.5" fill="#556" font-family="monospace">Source, Périphérique, Fs, FFT…</text>
+          <text x="634" y="334" font-size="10" font-weight="700" fill="#1f4e79" font-family="monospace">— PARAMÈTRES RÉSULTANT —</text>
+          <text x="634" y="356" font-size="10" font-weight="700" fill="#1b7f3a" font-family="monospace">PORTEUSE GLOBALE : PRÉSENTE</text>
+          <text x="646" y="374" font-size="9.5" fill="#555" font-family="monospace">Norme, offset, SNR, 2BL</text>
+          <text x="634" y="396" font-size="10" font-weight="700" fill="#1b7f3a" font-family="monospace">TÉLÉMÉTRIE (TM) : PRÉSENTE</text>
+          <text x="646" y="414" font-size="9.5" fill="#555" font-family="monospace">indice, sous-porteuse, débit, codage</text>
+          <text x="634" y="436" font-size="10" font-weight="700" fill="#1b7f3a" font-family="monospace">TON MAJEUR : PRÉSENT</text>
+          <text x="646" y="454" font-size="9.5" fill="#555" font-family="monospace">indice, fréquences rel./abs.</text>
+          <text x="634" y="476" font-size="10" font-weight="700" fill="#1b7f3a" font-family="monospace">TON MINEUR : PRÉSENT</text>
+          <text x="646" y="494" font-size="9.5" fill="#555" font-family="monospace">indice, fréquences, classe Intelsat</text>
+          <text x="634" y="528" font-size="9" fill="#778" font-family="sans-serif">Défilement vertical si le contenu dépasse</text>
+
+          <!-- footer status -->
+          <text x="26" y="573" font-size="9.5" fill="#667788" font-family="sans-serif">Fenêtre redimensionnable (minimum 1040 × 660) — panneau gauche 3/5, panneau droit 2/5</text>
+        </svg>
+        <div class="figcaption">
+          Schéma de principe de la fenêtre (les proportions et libellés sont indicatifs ;
+          l'apparence exacte dépend du thème Tkinter et du système).
+        </div>
+      </div>
+
+      <h3>Barre d'état</h3>
+      <p>
+        Située en haut à droite, elle affiche successivement :
+        <em>« Prêt — ouvrez un descripteur JSON ou simulez un signal. »</em>, puis l'état
+        d'avancement (<em>« Analyse de … »</em>, <em>« Simulation et analyse en cours… »</em>),
+        et enfin <em>« Analyse terminée en X s — périphérique — source »</em> ou un message
+        d'erreur. Pendant un calcul, le curseur passe en sablier.
+      </p>
+    </section>
+
+    <!-- 5 -->
+    <section id="fichier-iq">
+      <h2><span class="sec-num">5</span>Analyser un fichier IQ</h2>
+
+      <h3>Bouton d'ouverture</h3>
+      <p>
+        Le bouton <strong>« Ouvrir un fichier IQ (JSON)… »</strong> ouvre un sélecteur de fichiers
+        dont le répertoire initial est <code>data/test/iq</code> s'il existe, sinon la racine du
+        projet. Les filtres proposés sont :
+      </p>
+      <ul>
+        <li><strong>Descripteurs IQ JSON</strong> (<code>*.json</code>) ;</li>
+        <li><strong>Fichiers IQ</strong> (<code>*.iq</code>, <code>*.bin</code>, <code>*.raw</code>, <code>*.dat</code>) ;</li>
+        <li><strong>Tous les fichiers</strong> (<code>*.*</code>).</li>
+      </ul>
+      <p>
+        Si vous choisissez un fichier binaire, la GUI utilise automatiquement le descripteur
+        JSON de même radical (par exemple <code>sample_0024.iq</code> → <code>sample_0024.json</code>).
+        Si le JSON contient une clé <code>file</code>, le binaire est recherché à côté du JSON
+        sous ce nom.
+      </p>
+
+      <h3>Format du fichier IQ</h3>
+      <p>
+        Le binaire contient des échantillons complexes <strong>I/Q entrelacés</strong> en
+        <strong>little endian</strong> :
+      </p>
+      <table>
+        <thead>
+          <tr><th>Type <code>dtype</code></th><th>Encodage binaire</th><th>Normalisation</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>int16</code> (défaut)</td>
+            <td>paires d'entiers signés 16 bits <code>&lt;i2</code> : I₀, Q₀, I₁, Q₁…</td>
+            <td>Divisé par <code>int16_scale</code> (32768 par défaut)</td>
+          </tr>
+          <tr>
+            <td><code>float32</code></td>
+            <td>paires de flottants 32 bits <code>&lt;f4</code> : I₀, Q₀, I₁, Q₁…</td>
+            <td>Aucune division supplémentaire</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Descripteur JSON</h3>
+      <p>Champs reconnus :</p>
+      <table>
+        <thead>
+          <tr><th>Clé</th><th>Obligatoire</th><th>Rôle</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>sample_rate_hz</code> ou <code>fs_hz</code> (ou <code>fs</code>)</td>
+            <td>oui</td>
+            <td>Fréquence d'échantillonnage en Hz. La GUI l'affiche et l'utilise pour le spectre,
+                les fréquences et la PLL.</td>
+          </tr>
+          <tr>
+            <td><code>n_samples</code></td>
+            <td>oui</td>
+            <td>Nombre d'échantillons complexes I/Q attendus dans le binaire.</td>
+          </tr>
+          <tr>
+            <td><code>dtype</code></td>
+            <td>non (défaut <code>int16</code>)</td>
+            <td><code>int16</code> ou <code>float32</code>.</td>
+          </tr>
+          <tr>
+            <td><code>file</code></td>
+            <td>non</td>
+            <td>Nom du binaire relatif au dossier du JSON. Sinon, même radical avec extension
+                <code>.iq</code>, <code>.bin</code>, <code>.raw</code> ou <code>.dat</code>.</td>
+          </tr>
+          <tr>
+            <td><code>int16_scale</code></td>
+            <td>non (défaut 32768)</td>
+            <td>Facteur de conversion des entiers int16 en valeurs flottantes.</td>
+          </tr>
+          <tr>
+            <td><code>n_averages</code></td>
+            <td>non</td>
+            <td>Nombre de salves moyennées utilisé si le champ « Salves » de la GUI est sur
+                <code>auto</code>.</td>
+          </tr>
+          <tr>
+            <td><code>n_fft</code></td>
+            <td>non</td>
+            <td>Indicatif : la GUI utilise le <code>n_fft</code> enregistré dans le modèle
+                (2048 pour le modèle canonique).</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>Exemple de descripteur :</p>
+      <pre><code>{
+  "center_freq_hz": 0.0,
+  "sample_rate_hz": 597026.8475621603,
+  "fs_hz": 597026.8475621603,
+  "n_samples": 65536,
+  "dtype": "int16",
+  "format": "complex_interleaved_little_endian",
+  "file": "sample_0024.iq",
+  "int16_scale": 24250.145332594602,
+  "n_fft": 2048,
+  "n_averages": 32
+}</code></pre>
+
+      <h3>Déroulement de l'analyse d'un fichier</h3>
+      <ol class="steps">
+        <li>Lecture du JSON et du binaire IQ, normalisation en <code>complex64</code>.</li>
+        <li>Chargement du modèle si nécessaire (chemin + périphérique).</li>
+        <li>Calcul du spectre moyenné RF (Welch, <code>n_fft</code> du modèle) et première passe
+            du réseau pour la présence et l'estimation initiale de porteuse.</li>
+        <li>Si une porteuse est détectée au-dessus du seuil : calcul du spectre vidéo après
+            PLL initialisée fréquence + phase, démodulation PM et seconde passe complète du réseau.</li>
+        <li>Affichage des courbes, des résultats, activation du bouton d'export.</li>
+      </ol>
+
+      <div class="warn">
+        <strong>Attention au <code>Fs</code> :</strong> le modèle canonique a été entraîné pour
+        <code>Fs</code> variable dans 500 kHz – 1 MHz. Un fichier hors de cette plage déclenche un
+        avertissement dans le terminal (pas bloquant) et peut donner des estimations moins fiables.
+        Le <code>Fs</code> affiché dans l'onglet Analyse est celui du descripteur.
+      </div>
+
+      <div class="note">
+        <strong>Signal trop court :</strong> il faut au moins <code>n_fft</code> échantillons
+        complexes (2048 pour le modèle canonique) pour calculer une FFT. Le nombre de salves
+        effectif est plafonné au nombre de blocs disponibles dans le fichier.
+      </div>
+    </section>
+
+    <!-- 6 -->
+    <section id="simulation">
+      <h2><span class="sec-num">6</span>Simuler un signal</h2>
+      <p>
+        La simulation est entièrement réalisée en mémoire, sans écriture sur disque : la GUI
+        génère les paramètres, synthétise les échantillons IQ, puis les analyse comme un fichier
+        réel. L'onglet <strong>Vérité simulée</strong> conserve les paramètres vrais.
+      </p>
+
+      <h3>Cas simulés</h3>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Entrée du menu « Cas »</th><th>Porteuse</th><th>TM</th><th>Ton majeur</th><th>Ton mineur</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><em>Aléatoire (cas tiré au hasard)</em></td><td>oui*</td><td>selon tirage</td><td>selon tirage</td><td>selon tirage</td></tr>
+          <tr><td><code>carrier — porteuse seule</code></td><td>oui</td><td>non</td><td>non</td><td>non</td></tr>
+          <tr><td><code>tm — porteuse + télémesure</code></td><td>oui</td><td>oui</td><td>non</td><td>non</td></tr>
+          <tr><td><code>major — porteuse + ton majeur</code></td><td>oui</td><td>non</td><td>oui</td><td>non</td></tr>
+          <tr><td><code>tm+major — télémesure + ton majeur</code></td><td>oui</td><td>oui</td><td>oui</td><td>non</td></tr>
+          <tr><td><code>tm+major+minor — télémesure + tons majeur et mineur</code></td><td>oui</td><td>oui</td><td>oui</td><td>oui</td></tr>
+          <tr><td><code>major+minor — tons majeur et mineur</code></td><td>oui</td><td>non</td><td>oui</td><td>oui</td></tr>
+          <tr><td><code>noise — bruit seul (sans porteuse)</code></td><td>non</td><td>non</td><td>non</td><td>non</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p class="mono" style="font-size:12.5px;color:#5b6775;">
+        * Sauf si le cas tiré est <code>noise</code> ; le cas aléatoire inclut le bruit avec la
+        probabilité par défaut de 10 %.
+      </p>
+
+      <h3>Norme</h3>
+      <table>
+        <thead>
+          <tr><th>Choix</th><th>Comportement</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><em>Aléatoire (ESA/Intelsat)</em></td>
+            <td>La norme est tirée pour chaque signal (50/50) parmi ESA et Intelsat.</td>
+          </tr>
+          <tr>
+            <td><em>ESA/ECSS</em></td>
+            <td>Force la norme ESA : TM 65 536 Hz ±10 %, ton majeur 100 kHz ±10 %, ton mineur
+                20 kHz ±10 %, débits discrets 2048 à 32768 bauds.</td>
+          </tr>
+          <tr>
+            <td><em>Intelsat/COMSAT</em></td>
+            <td>Force la norme Intelsat : ton majeur exact 1 MHz/36 ≈ 27,777 kHz, ton mineur
+                3968 / 283,45 / 35,4 Hz, sous-porteuse TM 50–80 kHz, débit continu
+                log-uniforme de 500 bauds à <code>Rs_max</code> compatible avec la séparation
+                du ton majeur.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Graine et reproductibilité</h3>
+      <ul>
+        <li><strong>Graine vide</strong> : une graine aléatoire est tirée à chaque simulation.
+            La graine réellement utilisée est affichée dans le titre de l'onglet
+            première ligne de l'onglet <strong>Vérité simulée</strong>, dans le titre du
+            graphique et dans la ligne « Source » de l'onglet Analyse.</li>
+        <li><strong>Graine entière</strong> (ex. <code>42</code>) : même graine → même tirage de
+            paramètres, même <code>Fs</code>, même nombre de salves, même bruit (à code et
+            configuration identiques).</li>
+        <li>La graine doit être un entier ; une valeur non numérique déclenche une erreur.</li>
+      </ul>
+
+      <h3>Paramètres de simulation</h3>
+      <ul>
+        <li><strong><code>Fs</code></strong> : tiré uniformément dans <strong>500 kHz – 1 MHz</strong>
+            pour chaque simulation, et affiché dans l'onglet Analyse et l'onglet Vérité.</li>
+        <li><strong>FFT</strong> : 2048 points.</li>
+        <li><strong>Salves</strong> : si le champ est sur <code>auto</code>, le nombre de salves est
+            tiré parmi 16, 32, 64, 128, 256 (probabilités 0,15 / 0,25 / 0,30 / 0,20 / 0,10).
+            Si un entier <code>N</code> est saisi, le signal simulé comporte exactement
+            <code>N × 2048</code> échantillons et <code>N</code> salves.</li>
+        <li><strong>Bruit</strong> : SNR uniforme 5–30 dB, offset de porteuse uniforme ±50 kHz,
+            phases aléatoires.</li>
+        <li><strong>Codage TM</strong> : NRZ-L 25 %, NRZ-M 25 %, SP-L 50 % (le réseau distingue
+            NRZ contre SP).</li>
+      </ul>
+
+      <div class="tip">
+        <strong>Comparaison rapide :</strong> pour vérifier l'effet d'une classe de ton mineur
+        Intelsat, choisissez la norme <em>Intelsat/COMSAT</em> et le cas
+        <code>tm+major+minor</code> : la classe est tirée aléatoirement parmi les trois tons,
+        puis affichée dans la vérité simulée.
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section id="parametres">
+      <h2><span class="sec-num">7</span>Modèle et prétraitement</h2>
+
+      <h3>Modèle</h3>
+      <p>
+        Le champ <strong>Modèle</strong> contient le chemin du checkpoint PyTorch
+        (<code>.pt</code>). Le bouton <strong>Parcourir…</strong> ouvre un sélecteur filtré sur
+        <code>*.pt</code> et affiche le chemin relatif à la racine du projet lorsque c'est
+        possible. Un chemin saisi à la main est accepté (absolu ou relatif).
+      </p>
+      <p>
+        Le modèle est mis en cache avec la clé <em>(chemin, périphérique)</em>. Si vous changez
+        l'un des deux, il est rechargé à la prochaine analyse ; sinon il est réutilisé
+        immédiatement. Un ancien modèle sans branche vidéo reste compatible : le spectre vidéo
+        n'est alors pas exploité.
+      </p>
+
+      <h3>Périphérique</h3>
+      <table>
+        <thead>
+          <tr><th>Valeur</th><th>Signification</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>auto</code></td><td>Choisit CUDA si disponible, sinon MPS si disponible, sinon CPU.</td></tr>
+          <tr><td><code>cuda</code></td><td>Force le GPU NVIDIA (erreur si CUDA indisponible).</td></tr>
+          <tr><td><code>cpu</code></td><td>Force le calcul processeur (plus lent, utile en cas de problème GPU).</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Seuil présence</h3>
+      <p>
+        Nombre strictement compris entre 0 et 1 (valeur par défaut <strong>0,5</strong> ; la virgule
+        décimale française est acceptée). Une composante est déclarée présente si sa probabilité
+        est supérieure ou égale au seuil. Le seuil s'applique à la porteuse, à la TM, au ton
+        majeur et au ton mineur ; il conditionne aussi le calcul du spectre vidéo.
+      </p>
+
+      <h3>Salves (auto/N)</h3>
+      <ul>
+        <li><code>auto</code>, <code>aucun</code>, <code>none</code> ou champ vide : choix automatique.</li>
+        <li>Entier positif <code>N</code> : force <code>N</code> salves moyennées.</li>
+        <li>
+          Pour un <strong>fichier réel</strong>, <code>auto</code> utilise <code>n_averages</code>
+          du JSON s'il est présent, sinon <code>min(n_blocs_disponibles, 256)</code>. Un <code>N</code>
+          explicite est plafonné au nombre de blocs réellement disponibles dans le signal.
+        </li>
+        <li>Pour une <strong>simulation</strong>, <code>auto</code> tire aléatoirement le nombre de
+          salves ; un <code>N</code> explicite fixe la longueur du signal généré à
+          <code>N × 2048</code> échantillons.</li>
+      </ul>
+
+      <h3>Boucle PLL 2BL (Hz)</h3>
+      <p>
+        Liste déroulante des valeurs étudiées : <strong>10, 30, 100, 300, 1000, 3000 Hz</strong>.
+        La valeur par défaut est <strong>100 Hz</strong>, réglage recommandé pour préserver les
+        tons mineurs Intelsat tout en suivant le résidu de porteuse.
+      </p>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>2BL (Hz)</th><th>f<sub>n</sub> ≈ (Hz)</th><th>Gain 3968 Hz</th>
+            <th>Gain 283,45 Hz</th><th>Gain 35,4 Hz</th><th>Recommandation</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>10</td><td>1,5</td><td>1,000</td><td>1,000</td><td>1,000</td><td>Très bonne conservation des tons, poursuite de porteuse lente</td></tr>
+          <tr><td>30</td><td>4,5</td><td>1,000</td><td>1,000</td><td>1,000</td><td>Conservation maximale, résidu de porteuse moins filtré</td></tr>
+          <tr><td><strong>100</strong></td><td><strong>15,0</strong></td><td><strong>1,000</strong></td><td><strong>1,000</strong></td><td><strong>0,984</strong></td><td><strong>Défaut recommandé : bon compromis</strong></td></tr>
+          <tr><td>300</td><td>45,0</td><td>1,000</td><td>1,000</td><td>0,526</td><td>Atténue déjà fortement le ton 35,4 Hz</td></tr>
+          <tr><td>1000</td><td>150,1</td><td>1,000</td><td>0,963</td><td>0,056</td><td>Absorbe le ton 35,4 Hz</td></tr>
+          <tr><td>3000</td><td>450,2</td><td>1,000</td><td>0,369</td><td>0,006</td><td>Absorbe 35,4 Hz et atténue fortement 283,45 Hz</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p class="mono" style="font-size:12.5px;color:#5b6775;">
+        Convention : 2BL = 2π·f<sub>n</sub>·(ζ + 1/(4ζ)) avec ζ = 0,707, soit 2BL ≈ 6,664·f<sub>n</sub>.
+        Le gain est |1 − H(f)| : 1 = ton intact dans le spectre vidéo, 0 = ton absorbé par la PLL.
+      </p>
+
+      <div class="note">
+        <strong>Prise en compte :</strong> le seuil et le <code>2BL</code> sont relus à chaque
+        nouvelle analyse. Ils ne modifient pas le modèle en mémoire ; relancez simplement
+        l'analyse (rouvrir le fichier ou cliquer sur <em>Simuler et analyser</em>) pour appliquer
+        une nouvelle valeur.
+      </div>
+    </section>
+
+    <!-- 8 -->
+    <section id="resultats">
+      <h2><span class="sec-num">8</span>Lire les résultats</h2>
+
+      <p>
+        L'onglet <strong>Analyse</strong> présente un texte structuré. Les présences sont en
+        <span class="badge ok">vert</span>, les absences en
+        <span class="badge ko">rouge</span>, les compléments en gris et les messages
+        d'avertissement en orange.
+      </p>
+
+      <h3>En-tête de l'analyse</h3>
+      <table>
+        <thead>
+          <tr><th>Ligne</th><th>Contenu</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Source</code></td><td>Chemin du descripteur JSON, ou libellé
+              <code>&lt;simulation, graine …, cas …&gt;</code>.</td></tr>
+          <tr><td><code>Périphérique</code></td><td>Périphérique réellement utilisé par le modèle
+              (ex. <code>cuda:0</code> ou <code>cpu</code>).</td></tr>
+          <tr><td><code>Fs … | FFT … | salves … | seuil …</code></td><td>Paramètres effectifs
+              de l'analyse.</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Porteuse globale</h3>
+      <ul>
+        <li><strong>ABSENTE</strong> : la GUI affiche la probabilité et le message
+            « Aucun signal TCR détecté dans cette acquisition (classe bruit). » Le spectre vidéo
+            n'est pas calculé et affiche « Aucune porteuse détectée — démodulation PM non appliquée ».</li>
+        <li><strong>PRÉSENTE</strong> : affichage de la <strong>norme</strong>
+            (<em>ESA/ECSS</em> ou <em>Intelsat/COMSAT</em>), de l'<strong>offset de fréquence</strong>
+            avec double unité kHz et Hz, du <strong>SNR estimé</strong> en dB et de la
+            <strong>bande de boucle 2BL</strong> utilisée.</li>
+      </ul>
+
+      <h3>Télémétrie (TM)</h3>
+      <table>
+        <thead>
+          <tr><th>Ligne</th><th>Signification</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Indice de modulation</td><td>Indice <code>m_tm</code> estimé en radians.</td></tr>
+          <tr><td>Sous-porteuse rel. / abs.</td><td>Fréquence de la sous-porteuse TM par rapport à la
+              porteuse, et fréquence absolue dans la bande de base.</td></tr>
+          <tr>
+            <td>Débit symbole — Intelsat</td>
+            <td><code>N bauds (continu X.X bauds)</code> : le débit affiché est l'arrondi de
+                l'estimation continue.</td>
+          </tr>
+          <tr>
+            <td>Débit symbole — ESA</td>
+            <td>Classe discrète estimée parmi 2048, 4096, 8192, 16384, 32768 bauds avec sa
+                probabilité, suivi d'une ligne <em>Probabilités débit</em> donnant les cinq
+                probabilités.</td>
+          </tr>
+          <tr>
+            <td>Codage TM</td>
+            <td><code>NRZ</code> ou <code>SP (Manchester)</code>, avec la probabilité
+                <code>p_SP</code> entre parenthèses.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Ton majeur et ton mineur</h3>
+      <p>Pour chaque ton présent, la GUI affiche :</p>
+      <ul>
+        <li>l'<strong>indice de modulation</strong> en radians ;</li>
+        <li>la <strong>fréquence relative</strong> à la porteuse (kHz et Hz) ;</li>
+        <li>la <strong>fréquence absolue</strong> en bande de base (kHz et Hz).</li>
+      </ul>
+      <p>
+        Pour le ton mineur, si une classe Intelsat est disponible, une ligne supplémentaire
+        indique la classe estimée parmi <code>3968</code>, <code>283.45</code> et <code>35.4</code> Hz,
+        avec sa probabilité.
+      </p>
+
+      <h3>Onglet « Vérité simulée »</h3>
+      <p>
+        Disponible uniquement après une simulation. Il affiche le titre
+        <em>« Simulation — graine … »</em>, le cas, la norme, <code>Fs</code>, <code>FFT</code>,
+        le nombre de salves et d'échantillons, puis les paramètres vrais : présence et offset de
+        porteuse, SNR, TM (indice, sous-porteuse relative/absolue, débit, codage), ton majeur,
+        ton mineur (et sa classe Intelsat, ainsi que l'éventuelle sous-harmonique de
+        sous-modulation du ton mineur avec sa fréquence et son indice).
+      </p>
+      <p>
+        Après l'analyse d'un fichier réel, cet onglet contient :
+        <em>« Aucune simulation chargée (analyse d'un fichier réel). »</em>
+      </p>
+
+      <h3>Indicateurs colorés et mise en gras</h3>
+      <ul>
+        <li><span class="badge ok">PRÉSENTE / PRÉSENT</span> : composante détectée au-dessus du seuil ;</li>
+        <li><span class="badge ko">ABSENTE / ABSENT</span> : composante non détectée ;</li>
+        <li><span class="badge info">Titre de section</span> : libellé de bloc en bleu foncé ;</li>
+        <li>texte gris : probabilités détaillées, classe de ton mineur ou sous-harmonique.</li>
+      </ul>
+
+      <div class="warn">
+        <strong>Ambiguïté de la norme :</strong> sur une porteuse seule ou une TM seule sans ton
+        majeur ni mineur, ESA et Intelsat peuvent être impossibles à distinguer physiquement.
+        Le modèle affiche tout de même une prédiction, à interpréter avec prudence ; c'est
+        pourquoi les statistiques d'évaluation ne comptent la norme que sur les cas où un ton
+        majeur ou mineur est présent.
+      </div>
+    </section>
+
+    <!-- 9 -->
+    <section id="graphiques">
+      <h2><span class="sec-num">9</span>Comprendre les graphiques</h2>
+
+      <p>
+        Le panneau de gauche contient deux graphiques Matplotlib empilés et une barre d'outils
+        interactive. Le titre du graphique du haut rappelle la source
+        (<em>Fichier : …</em> ou <em>Simulation — cas … — graine …</em>).
+      </p>
+
+      <h3>Graphique supérieur — spectre RF moyenné</h3>
+      <ul>
+        <li>Courbe bleu-gris : densité spectrale de puissance moyenne en dB/Hz en fonction de la
+            fréquence (kHz), sur le spectre tel qu'injecté au réseau.</li>
+        <li>Traits verticaux de couleur, avec légende :
+          <ul>
+            <li><span class="color-dot" style="background:#222222"></span><strong>Porteuse</strong> (noir) ;</li>
+            <li><span class="color-dot" style="background:#d97706"></span><strong>TM</strong> (orange) ;</li>
+            <li><span class="color-dot" style="background:#2e8b57"></span><strong>Majeur</strong> (vert) ;</li>
+            <li><span class="color-dot" style="background:#c0392b"></span><strong>Mineur</strong> (rouge).</li>
+          </ul>
+        </li>
+        <li><strong>Simulation</strong> : les fréquences vraies sont des traits <strong>pleins</strong>
+            (libellé « … (vraie) »), les estimations des traits <strong>pointillés</strong>
+            (libellé « … (estimée) »).</li>
+        <li><strong>Fichier réel</strong> : seules les estimations pointillées sont tracées,
+            pour les composantes déclarées présentes.</li>
+      </ul>
+
+      <h3>Graphique inférieur — spectre vidéo après PLL et démodulation PM</h3>
+      <ul>
+        <li>Calculé uniquement si la porteuse est détectée ; sinon le message
+            « Aucune porteuse détectée — démodulation PM non appliquée » s'affiche.</li>
+        <li>Courbe bleue : spectre de la phase démodulée PM sur grille hybride
+            (log-fréquence pour les tons mineurs, linéaire pour le lobe TM).</li>
+        <li>Traits pointillés verticaux : fréquences relatives estimées de la TM, du ton majeur
+            et du ton mineur présents, avec leur valeur en kHz.</li>
+        <li>Le titre du graphique récapitule la chaîne PLL : fréquence initiale issue du réseau
+            → fréquence FFT, phase initiale φ₀ en degrés → fréquence finale, bande de boucle
+            <code>2BL</code> et fréquence naturelle <code>f_n</code>.</li>
+        <li>L'axe des fréquences est limité à <code>Fs/2</code>, avec une largeur minimale
+            d'affichage de 200 kHz (ou 1,25 × le marqueur le plus haut).</li>
+      </ul>
+
+      <h3>Barre d'outils</h3>
+      <p>
+        Sous les graphiques, la barre d'outils standard Matplotlib TkAgg propose notamment :
+        <strong>Accueil</strong> (réinitialiser la vue), <strong>Précédent / Suivant</strong>,
+        <strong>Panoramique</strong>, <strong>Zoom</strong>, <strong>Configuration des sous-graphiques</strong>
+        et <strong>Enregistrer</strong> l'image affichée. Les libellés exacts dépendent de la
+        langue/config de Matplotlib ; les icônes sont les boutons habituels de la barre.
+      </p>
+
+      <div class="tip">
+        <strong>Astuce :</strong> pour lire précisément une fréquence, utilisez le zoom sur le
+        graphique supérieur ; pour comparer vrai et estimé en simulation, les traits pleins et
+        pointillés de même couleur doivent se superposer.
+      </div>
+    </section>
+
+    <!-- 10 -->
+    <section id="export">
+      <h2><span class="sec-num">10</span>Exporter en JSON</h2>
+      <p>
+        Le bouton <strong>« Exporter résultat JSON… »</strong> reste désactivé tant qu'aucune
+        analyse n'a été effectuée. Il ouvre une boîte d'enregistrement proposant par défaut
+        <code>resultat_tcr.json</code>, puis écrit un JSON indenté UTF-8 et met à jour la barre
+        d'état avec le chemin du fichier.
+      </p>
+
+      <h3>Contenu du fichier exporté</h3>
+      <ul>
+        <li>tous les champs du résultat d'inférence (mêmes clés que <code>infer.py</code> / la
+            sortie console), notamment :
+          <ul>
+            <li><code>file</code>, <code>device</code>, <code>fs_hz</code>, <code>n_fft</code>,
+                <code>n_averages</code>, <code>threshold</code> ;</li>
+            <li><code>carrier_present</code>, <code>carrier_presence_prob</code>,
+                <code>carrier_offset_hz</code>, <code>snr_db</code> ;</li>
+            <li><code>standard</code>, <code>standard_label</code>, <code>standard_probs</code> ;</li>
+            <li><code>tm_present</code>, <code>tm_presence_prob</code>, <code>tm_mod_index</code>,
+                <code>tm_subcarrier_hz</code>, <code>tm_subcarrier_rel_hz</code>,
+                <code>tm_symbol_rate</code>, <code>tm_symbol_rate_cont_hz</code>,
+                <code>tm_symbol_rate_prob</code>, <code>tm_symbol_rate_probs</code>,
+                <code>tm_encoding</code>, <code>tm_sp_prob</code>, <code>tm_encoding_probs</code> ;</li>
+            <li><code>major_present</code>, <code>major_presence_prob</code>, <code>major_mod_index</code>,
+                <code>major_freq_hz</code>, <code>major_freq_rel_hz</code> ;</li>
+            <li><code>minor_present</code>, <code>minor_presence_prob</code>, <code>minor_mod_index</code>,
+                <code>minor_freq_hz</code>, <code>minor_freq_rel_hz</code>,
+                <code>minor_tone_class</code>, <code>minor_tone_class_label</code>,
+                <code>minor_tone_class_probs</code> ;</li>
+            <li><code>pll_2bl_hz</code> et les alias français (<code>norme</code>,
+                <code>codage_tm</code>, <code>debit_symbole_tm_continu_hz</code>,
+                <code>bande_boucle_2bl_hz</code>, <code>classe_ton_mineur</code>…).</li>
+          </ul>
+        </li>
+        <li><strong><code>pll</code></strong> : informations détaillées sur la PLL et le spectre
+            vidéo lorsqu'une porteuse a été détectée (<code>f_network_hz</code>,
+            <code>f_fft_hz</code>, <code>f_init_hz</code>, <code>f_final_hz</code>,
+            <code>phase_init_rad</code>, <code>phase_init_deg</code>,
+            <code>phase_segment_samples</code>, <code>carrier_amplitude</code>,
+            <code>loop_hz</code>, <code>two_bl_hz</code>, <code>damping</code>,
+            <code>skipped_samples</code>).</li>
+        <li><strong><code>video_markers_hz</code></strong> : fréquences relatives des marqueurs
+            <code>tm</code>, <code>major</code> et <code>minor</code> (ou <code>null</code> si
+            la composante est absente).</li>
+        <li><strong><code>simulation_truth</code></strong> : ajouté uniquement si le résultat
+            provient d'une simulation (graine, salves, <code>Fs</code>, <code>n_fft</code> et
+            paramètres vrais du signal).</li>
+      </ul>
+
+      <p>Extrait simplifié d'un export après simulation :</p>
+      <pre><code>{
+  "file": "&lt;simulation, graine 42, cas tm+major+minor&gt;",
+  "fs_hz": 936329.0,
+  "n_fft": 2048,
+  "n_averages": 16,
+  "threshold": 0.5,
+  "carrier_present": true,
+  "standard_label": "Intelsat/COMSAT",
+  "tm_present": true,
+  "tm_symbol_rate": 2323,
+  "tm_symbol_rate_cont_hz": 2322.84,
+  "tm_encoding": "SP",
+  "tm_sp_prob": 0.975,
+  "minor_tone_class_label": "35.4",
+  "pll_2bl_hz": 100.0,
+  "pll": { "two_bl_hz": 100.0, "phase_init_deg": 12.3, "loop_hz": 15.0 },
+  "video_markers_hz": { "tm": 55752.0, "major": 27520.0, "minor": 275.0 },
+  "simulation_truth": { "seed": 42, "case": "tm+major+minor", "standard": "Intelsat" }
+}</code></pre>
+      <p style="font-size:13.5px;color:#5b6775;">
+        Les valeurs ci-dessus sont illustratives ; seuls les champs et leur organisation importent.
+      </p>
+    </section>
+
+    <!-- 11 -->
+    <section id="bonnes-pratiques">
+      <h2><span class="sec-num">11</span>Bonnes pratiques et limites</h2>
+
+      <h3>Choisir le <code>2BL</code></h3>
+      <ul>
+        <li>Conservez <strong>100 Hz</strong> par défaut pour l'analyse courante et la
+            classification des tons mineurs Intelsat.</li>
+        <li>N'utilisez <strong>1000 ou 3000 Hz</strong> que pour tester la robustesse ou observer
+            la poursuite de porteuse : ces valeurs absorbent le ton à 35,4 Hz (et atténuent
+            283,45 Hz à 3000 Hz), ce qui peut faire disparaître la classe de ton mineur du
+            spectre vidéo.</li>
+        <li>Les valeurs <strong>10 et 30 Hz</strong> préservent presque intégralement les tons,
+            mais suivent plus lentement le résidu de porteuse.</li>
+      </ul>
+
+      <h3>Choisir le seuil de présence</h3>
+      <ul>
+        <li><strong>0,5</strong> est le compromis par défaut.</li>
+        <li>Un seuil plus bas augmente la sensibilité (risque de faux positifs, notamment sur le
+            ton mineur) ; un seuil plus haut est plus conservateur.</li>
+        <li>Sur un fichier réel, comparez les probabilités affichées plutôt que de vous fier
+            uniquement à la décision binaire.</li>
+      </ul>
+
+      <h3>Interpréter les sorties</h3>
+      <ul>
+        <li><strong>Norme :</strong> fiable lorsqu'un ton majeur ou mineur est présent ; ambiguë
+            sur une porteuse seule ou une TM seule (ESA et Intelsat partagent alors la même
+            structure de porteuse/TM).</li>
+        <li><strong>Codage TM :</strong> binaire NRZ (NRZ-L ou NRZ-M) contre SP (SP-L / Manchester).
+            NRZ-L et NRZ-M ne sont pas distingués individuellement (information différentielle
+            non visible sur le seul spectre d'amplitude).</li>
+        <li><strong>Débit continu Intelsat :</strong> tiré de 500 bauds à <code>Rs_max</code>.
+            Aux très bas débits, le lobe TM est étroit et l'estimation est moins précise ;
+            l'écart peut dépasser 10 %.</li>
+        <li><strong>Fréquences :</strong> les raies symétriques ±f sont départagées par
+            convention (fréquence la plus haute) ; l'offset de porteuse est moins observable
+            lorsque la raie de porteuse est supprimée (indice TM proche de π/2).</li>
+        <li><strong>SNR :</strong> estimé dans la bande de numérisation ; il dépend de
+            <code>Fs</code> et du bruit simulé/acquit.</li>
+      </ul>
+
+      <h3>Performance</h3>
+      <ul>
+        <li>Le premier calcul charge le modèle (quelques secondes selon le périphérique) ;
+            les analyses suivantes avec le même modèle sont plus rapides.</li>
+        <li>Le GPU CUDA accélère l'inférence ; en CPU, l'analyse reste fonctionnelle mais plus
+            lente, surtout avec un grand nombre de salves.</li>
+        <li>Le nombre de salves influe sur la résolution/variance du spectre et sur le temps de
+            calcul ; pour un fichier réel, il est limité par la quantité d'échantillons.</li>
+      </ul>
+    </section>
+
+    <!-- 12 -->
+    <section id="depannage">
+      <h2><span class="sec-num">12</span>Dépannage</h2>
+      <p>
+        Les erreurs de saisie ou de chargement sont signalées par une boîte de dialogue
+        <strong>« Erreur »</strong> et un message dans la barre d'état. Messages fréquents :
+      </p>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Message / symptôme</th><th>Cause probable</th><th>Solution</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Chemin du modèle vide.</code></td>
+            <td>Champ « Modèle » vide.</td>
+            <td>Saisir un chemin <code>.pt</code> ou utiliser « Parcourir… ».</td>
+          </tr>
+          <tr>
+            <td><code>Modèle introuvable : …</code></td>
+            <td>Chemin faux ou fichier déplacé.</td>
+            <td>Vérifier le chemin (relatif à la racine du projet accepté) ou re-sélectionner le modèle.</td>
+          </tr>
+          <tr>
+            <td><code>Le seuil de présence doit être un nombre entre 0 et 1.</code><br>
+                <code>… strictement entre 0 et 1.</code></td>
+            <td>Seuil vide, non numérique, ou égal à 0 / 1.</td>
+            <td>Saisir par exemple <code>0.5</code> ou <code>0,5</code>.</td>
+          </tr>
+          <tr>
+            <td><code>La bande de boucle 2BL doit être un nombre en Hz.</code><br>
+                <code>… strictement positive.</code></td>
+            <td>Valeur invalide ou négative.</td>
+            <td>Choisir une valeur dans la liste (10 à 3000 Hz).</td>
+          </tr>
+          <tr>
+            <td><code>Le nombre de salves doit être un entier positif ou 'auto'.</code><br>
+                <code>… au moins 1.</code></td>
+            <td>Champ « Salves » mal rempli.</td>
+            <td>Laisser <code>auto</code> (ou vide) ou saisir un entier ≥ 1.</td>
+          </tr>
+          <tr>
+            <td><code>La graine doit être un entier (ou vide = aléatoire).</code></td>
+            <td>Texte non entier dans « Graine ».</td>
+            <td>Vider le champ ou saisir un entier (ex. <code>42</code>).</td>
+          </tr>
+          <tr>
+            <td><code>Fichier introuvable : …</code><br>
+                <code>Descripteur JSON introuvable : …</code></td>
+            <td>Fichier déplacé ou JSON manquant à côté du <code>.iq</code>.</td>
+            <td>Placer le JSON et le binaire dans le même dossier, ou sélectionner le JSON.</td>
+          </tr>
+          <tr>
+            <td><code>Fichier IQ introuvable : …</code></td>
+            <td>Clé <code>file</code> incorrecte ou binaire absent.</td>
+            <td>Corriger <code>file</code> dans le JSON ou déposer le binaire à côté du JSON.</td>
+          </tr>
+          <tr>
+            <td><code>dtype non supporte : …</code></td>
+            <td>Type IQ autre que int16/float32.</td>
+            <td>Convertir le binaire en <code>int16</code> ou <code>float32</code> complexe entrelacé little endian.</td>
+          </tr>
+          <tr>
+            <td><code>Taille IQ incoherente : …</code></td>
+            <td><code>n_samples</code> ne correspond pas au nombre de complexes lus.</td>
+            <td>Vérifier <code>n_samples</code> et la taille du fichier.</td>
+          </tr>
+          <tr>
+            <td><code>Signal trop court pour une FFT de 2048 points (…)</code></td>
+            <td>Moins de 2048 échantillons complexes.</td>
+            <td>Fournir un enregistrement plus long ou utiliser un modèle avec un <code>n_fft</code> adapté.</td>
+          </tr>
+          <tr>
+            <td>Erreur CUDA / GPU introuvable</td>
+            <td>Périphérique forcé <code>cuda</code> sans GPU ou pilote incompatible.</td>
+            <td>Choisir <code>auto</code> ou <code>cpu</code> ; vérifier l'installation CUDA de PyTorch.</td>
+          </tr>
+          <tr>
+            <td><code>no display name and no $DISPLAY environment variable</code></td>
+            <td>Lancement sans session graphique (SSH sans X).</td>
+            <td>Lancer depuis un bureau graphique ou configurer le transfert X11 / un affichage virtuel.</td>
+          </tr>
+          <tr>
+            <td><code>ModuleNotFoundError: No module named 'tkinter'</code></td>
+            <td>Paquet Tkinter absent.</td>
+            <td>Installer <code>python3-tk</code> (Debian/Ubuntu) puis relancer.</td>
+          </tr>
+          <tr>
+            <td>Le spectre vidéo n'apparaît pas</td>
+            <td>Porteuse non détectée, ou modèle sans branche vidéo.</td>
+            <td>Baisser le seuil, vérifier le modèle canonique (vidéo activée) ; le message affiché dans le panneau inférieur précise le cas.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <div class="note">
+        <strong>Journal terminal :</strong> certains messages (notamment l'avertissement de
+        <code>Fs</code> hors plage d'entraînement) sont imprimés dans le terminal qui a lancé
+        <code>tcr_gui.py</code>, pas dans la fenêtre Tkinter. Consultez-le en cas de doute.
+      </div>
+    </section>
+
+    <!-- 13 -->
+    <section id="glossaire">
+      <h2><span class="sec-num">13</span>Glossaire</h2>
+      <table>
+        <thead>
+          <tr><th>Terme</th><th>Définition</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>TCR</strong></td><td>Télécommande / Télémétrie de bord (signaux étudiés : porteuse + sous-porteuse TM + tons).</td></tr>
+          <tr><td><strong>TM</strong></td><td>Télémesure modulant une sous-porteuse (codage NRZ ou SP-L).</td></tr>
+          <tr><td><strong>Ton majeur / mineur</strong></td><td>Ton de référence à fréquence élevée (100 kHz ESA ou 27,777 kHz Intelsat) et ton secondaire basse fréquence.</td></tr>
+          <tr><td><strong>ESA/ECSS</strong></td><td>Norme européenne : TM 65,536 kHz ±10 %, majeur 100 kHz ±10 %, mineur 20 kHz ±10 %, débits discrets 2048–32768 bauds.</td></tr>
+          <tr><td><strong>Intelsat/COMSAT</strong></td><td>Norme internationale : majeur 1 MHz/36, mineur 3968 / 283,45 / 35,4 Hz, sous-porteuse TM 50–80 kHz, débit continu 500 bauds à <code>Rs_max</code>.</td></tr>
+          <tr><td><strong>NRZ / SP</strong></td><td>Famille Non-Retour-à-Zéro (NRZ-L, NRZ-M) ou Split-Phase / Manchester (SP-L).</td></tr>
+          <tr><td><strong>PLL</strong></td><td>Boucle à verrouillage de phase du second ordre utilisée pour suivre le résidu de porteuse avant démodulation PM.</td></tr>
+          <tr><td><strong>2BL</strong></td><td>Bande de boucle PLL (deux fois la bande de bruit) en Hz ; reliée à la fréquence naturelle par 2BL ≈ 6,664·f<sub>n</sub> (ζ = 0,707).</td></tr>
+          <tr><td><strong>Spectre vidéo</strong></td><td>Spectre de la phase démodulée PM sur grille hybride, qui révèle les tons mineurs basse fréquence et le lobe TM.</td></tr>
+          <tr><td><strong>Salve</strong></td><td>Bloc de <code>n_fft</code> échantillons participant à la moyenne de Welch.</td></tr>
+          <tr><td><strong>Seuil de présence</strong></td><td>Probabilité minimale (défaut 0,5) pour déclarer une composante présente.</td></tr>
+          <tr><td><strong>Checkpoint</strong></td><td>Fichier PyTorch <code>.pt</code> contenant les poids, la normalisation et les métadonnées du modèle.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 14 -->
+    <section id="references">
+      <h2><span class="sec-num">14</span>Commandes et références</h2>
+
+      <h3>Commandes utiles</h3>
+      <pre><code># Lancer la GUI
+.venv/bin/python tcr_gui.py
+
+# Lancer avec modèle, périphérique et fichier IQ initiaux
+.venv/bin/python tcr_gui.py --model models_varfs/detector.pt \
+    --device cuda --iq data/varfs/test/iq/sample_0024.json
+
+# Générer un petit jeu de test avec fichiers IQ/JSON (si absent)
+.venv/bin/python tcr_sim.py --out data/varfs --skip-train --n-test 10 \
+    --test-seed 2033 --p-noise 0.10 --fs-min 500000 --fs-max 1000000 \
+    --export-test-iq --iq-dtype int16
+
+# Vérifier l'installation (tests unitaires, dont GUI)
+.venv/bin/python tests/test_tcr.py</code></pre>
+
+      <h3>Fichiers du projet liés à la GUI</h3>
+      <table>
+        <thead>
+          <tr><th>Fichier</th><th>Rôle</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>tcr_gui.py</code></td><td>Interface Tkinter, simulation en mémoire, appels d'inférence, affichage et export JSON.</td></tr>
+          <tr><td><code>infer.py</code></td><td>Moteur d'inférence (spectre RF + vidéo, PLL, sorties complètes et alias français).</td></tr>
+          <tr><td><code>tcr_sim.py</code></td><td>Simulateur ESA/Intelsat, génération IQ, lecture des fichiers IQ/JSON.</td></tr>
+          <tr><td><code>tcr_pll.py</code></td><td>PLL, démodulation PM, spectre vidéo, conversions et atténuation <code>2BL</code>.</td></tr>
+          <tr><td><code>tcr_nn.py</code></td><td>Architecture du réseau, chargement du modèle, métriques et évaluation.</td></tr>
+          <tr><td><code>models_varfs/detector.pt</code></td><td>Modèle canonique par défaut (branches RF + vidéo).</td></tr>
+          <tr><td><code>README.md</code></td><td>Documentation générale du projet, résultats et limites.</td></tr>
+          <tr><td><code>results_varfs/report.md</code></td><td>Rapport d'évaluation détaillé du modèle canonique.</td></tr>
+        </tbody>
+      </table>
+
+      <div class="note">
+        <strong>Compatibilité :</strong> ce manuel décrit l'interface fournie avec le modèle
+        canonique <code>models_varfs/detector.pt</code> (normes ESA/ECSS et Intelsat/COMSAT,
+        spectre vidéo, tête de débit continu et classification du ton mineur). Les anciens
+        checkpoints restent chargeables mais certaines lignes (codage, ton mineur, débit continu
+        Intelsat) peuvent ne pas être affichées.
+      </div>
+    </section>
+
+    <footer class="page-foot">
+      Manuel utilisateur de la GUI TCR — projet <code>TCR_identification</code> —
+      document autonome (HTML + CSS, sans dépendance externe) — décembre 2026.
+    </footer>
+
+  </main>
+</div>
+</body>
+</html>
